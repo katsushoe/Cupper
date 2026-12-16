@@ -1,0 +1,8 @@
+{
+  "profiles": {
+    "cupper": {
+      "commandName": "Project",
+      "commandLineArgs": "status"
+    }
+  }
+}

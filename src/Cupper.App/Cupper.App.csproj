@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <!-- OSS 共有アプリ層（データ/オーケストレーション・ファサード）。GUI 非依存。 -->
+    <Version>0.2.1.0</Version>
+    <AssemblyVersion>0.2.1.0</AssemblyVersion>
+    <FileVersion>0.2.1.0</FileVersion>
+    <Product>Cupper.App</Product>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Cupper.Core\Cupper.Core.csproj" />
+    <ProjectReference Include="..\Cupper.Data\Cupper.Data.csproj" />
+    <ProjectReference Include="..\Cupper.Mail\Cupper.Mail.csproj" />
+  </ItemGroup>
+
+</Project>

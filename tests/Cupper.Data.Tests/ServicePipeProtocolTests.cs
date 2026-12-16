@@ -1,0 +1,257 @@
+using System;
+using System.IO;
+using System.IO.Pipes;
+using System.Linq;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using Cupper.App;
+using Cupper.Core;
+using Cupper.Core.Ipc;
+using Cupper.Core.Tasks;
+using Cupper.Data;
+using Cupper.Mail.Services;
+using Cupper.Mail.Services.Smtp;
+using CupperService;
+using FluentAssertions;
+using Microsoft.Data.Sqlite;
+using NSubstitute;
+using Xunit;
+
+namespace Cupper.Data.Tests
+{
+	/// <summary>
+	/// <see cref="CupperService.ServicePipeServer"/>（名前付きパイプの要求受付）の検証（Phase 3 テスト拡充・最終弾）。
+	///
+	/// 方式②（本番コードは変えず、テスト側で実物を組み立てる。<c>MailReceiveOutcomeTests</c> と同じ方式）。
+	/// <c>CupperService</c> は Exe プロジェクトのため <c>InternalsVisibleTo</c>（<c>AssemblyInfo.cs</c>）を追加し、
+	/// <see cref="ServicePipeServer"/> と <c>CliData</c> を直接扱う。実運用と衝突しないよう
+	/// <see cref="CupperPipe.PipeSuffixEnvVar"/> でテスト専用のパイプ名に隔離する（本番の CupperService が
+	/// 稼働中でも影響しない・与えない）。POP3/IMAP/SMTP は実通信をしないため NSubstitute の代役、
+	/// DB 層は一時 SQLite 上の実サービスで組み立てる。ネットワークには一切出ない。
+	/// </summary>
+	public sealed class ServicePipeProtocolTests : IAsyncLifetime
+	{
+		private string _root = string.Empty;
+		private string? _originalSuffix;
+		private DbWriterProcessor _dbWriter = null!;
+		private PooledProcessorMap<string, DbReaderProcessor> _dbReaderPool = null!;
+		private ServicePipeServer _server = null!;
+		private TaskCompletionSource _stopped = null!;
+
+		public Task InitializeAsync()
+		{
+			_root = Path.Combine(Path.GetTempPath(), "cupper-tests", Guid.NewGuid().ToString("N"));
+			CupperHome.SetRoot(_root);
+			MailDbSchema.Initialize();
+			CryptoUtil.Init(Path.Combine(_root, "key.dat"));
+
+			// 実運用の CupperService（既定パイプ名）と衝突させない。テストごとに一意なサフィックス。
+			_originalSuffix = Environment.GetEnvironmentVariable(CupperPipe.PipeSuffixEnvVar);
+			Environment.SetEnvironmentVariable(CupperPipe.PipeSuffixEnvVar, "test-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+
+			var provider = new ConnectionProvider(MailDbConnection.ConnectionString);
+			_dbWriter = new DbWriterProcessor("TestWriter", provider);
+			_dbReaderPool = new PooledProcessorMap<string, DbReaderProcessor>(
+				max: 1, factory: (key, index) => new DbReaderProcessor($"TestReader[{key}:{index}]", provider));
+
+			var dbAccount = new DbAccountService(provider);
+			var dbMail = new DbMailService(provider);
+			var dbAttachment = new DbAttachmentService(provider);
+			var dbAccountOptions = new DbAccountOptionsService(provider);
+			var dbMailField = new DbMailFieldService(provider);
+			var dbAllowedDomain = new DbAllowedDomainService(provider);
+			var dbSyncLog = new DbSyncLogService(provider);
+			var dbFolder = new DbFolderService(provider);
+			var dbFolderRule = new DbFolderRuleService(provider);
+			var dbMailAttribute = new DbMailAttributeService(provider);
+
+			// 外部通信は代役。CupperFacade.SnapshotTasks() が GetProcessors() を無条件で列挙するため、
+			// 未設定のままだと NSubstitute の既定値（null）で NullReferenceException になる。
+			var pop3 = Substitute.For<IPop3Service>();
+			var imap = Substitute.For<IImapService>();
+			pop3.GetProcessors().Returns(Array.Empty<CupperTask>());
+			imap.GetProcessors().Returns(Array.Empty<CupperTask>());
+			var smtp = Substitute.For<ISmtpService>();
+			var domainReputation = new NullDomainReputationService();
+			var smtpSender = new SmtpSendProcessor(smtp); // Start() は呼ばない（送信コマンドは本検証の対象外）
+
+			var accountManager = new AccountManager(
+				dbAccount, dbAccountOptions, dbFolder, _dbWriter, pop3, imap,
+				dbMail, dbAttachment, dbMailField, dbSyncLog, _dbReaderPool);
+
+			var facade = new CupperFacade(
+				accountManager, dbMail, dbAttachment, dbMailField, dbAccountOptions, dbAllowedDomain,
+				domainReputation, pop3, imap, dbFolder, dbFolderRule, dbMailAttribute, _dbWriter,
+				dbSyncLog, smtp, smtpSender);
+
+			CliData.App = facade;
+
+			_stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+			_server = new ServicePipeServer(facade, () => _stopped.TrySetResult());
+			_server.Start();
+
+			return Task.CompletedTask;
+		}
+
+		public async Task DisposeAsync()
+		{
+			_server.Stop();
+			await _dbWriter.DisposeAsync();
+			await _dbReaderPool.DisposeAsync();
+			Environment.SetEnvironmentVariable(CupperPipe.PipeSuffixEnvVar, _originalSuffix);
+
+			SqliteConnection.ClearAllPools();
+			try
+			{
+				// 鍵ファイルには ReadOnly|Hidden が付くため、属性を外してから削除する
+				foreach (var f in Directory.EnumerateFiles(_root, "*", SearchOption.AllDirectories))
+					File.SetAttributes(f, FileAttributes.Normal);
+				Directory.Delete(_root, recursive: true);
+			}
+			catch
+			{
+				// 一時領域のため無視
+			}
+		}
+
+		// ───────── 組み込みコマンド（ping/status/tasks） ─────────
+
+		[Fact]
+		public async Task Ping_ReturnsPongVersionAndPid()
+		{
+			var res = await SendAsync(new PipeRequest { Cmd = "ping" });
+
+			res.Ok.Should().BeTrue();
+			var node = JsonSerializer.SerializeToNode(res.Data)!.AsObject();
+			node["pong"]!.GetValue<bool>().Should().BeTrue();
+			node["pid"]!.GetValue<int>().Should().Be(Environment.ProcessId);
+			node["version"]!.GetValue<string>().Should().NotBeNullOrEmpty();
+		}
+
+		[Fact]
+		public async Task Status_WithNoAccountsLoaded_ReturnsReceivingFalseAndEmptyAccountsAndErrors()
+		{
+			var res = await SendAsync(new PipeRequest { Cmd = "status" });
+
+			res.Ok.Should().BeTrue();
+			var node = JsonSerializer.SerializeToNode(res.Data)!.AsObject();
+			node["receiving"]!.GetValue<bool>().Should().BeFalse();
+			node["accounts"]!.AsArray().Should().BeEmpty();
+			node["errors"]!.AsArray().Should().BeEmpty();
+		}
+
+		[Fact]
+		public async Task Tasks_IncludesWriterAndSmtpSenderEvenWithNoAccounts()
+		{
+			// アカウント無しでも DbWriter/SmtpSender は無条件で含まれる（SnapshotTasks の契約）。
+			var res = await SendAsync(new PipeRequest { Cmd = "tasks" });
+
+			res.Ok.Should().BeTrue();
+			var names = JsonSerializer.SerializeToNode(res.Data)!.AsArray()
+				.Select(n => n!["name"]!.GetValue<string>()).ToList();
+			names.Should().Contain(new[] { "TestWriter", "SmtpSend" });
+		}
+
+		[Fact]
+		public async Task TasksAlias_TasksList_ReturnsSameShapeAsTasks()
+		{
+			// "tasks" と "tasks.list" は同じディスパッチ先（cupper tasks list との後方互換）。
+			var res = await SendAsync(new PipeRequest { Cmd = "tasks.list" });
+
+			res.Ok.Should().BeTrue();
+			JsonSerializer.SerializeToNode(res.Data)!.AsArray().Should().NotBeEmpty();
+		}
+
+		// ───────── データコマンドへの委譲（CliData） ─────────
+
+		[Fact]
+		public async Task UnknownCommand_FallsThroughToCliData_ReturnsNamedFailure()
+		{
+			// ping/stop/status/tasks 以外は CliData.HandleAsync へ渡る。CliData 側の default 分岐で
+			// 名前入りの失敗応答が返ることを確認し、パイプ経由でデータコマンド群へ到達することを固定する。
+			var res = await SendAsync(new PipeRequest { Cmd = "bogus.command" });
+
+			res.Ok.Should().BeFalse();
+			res.Error.Should().Be("未知のコマンド: 'bogus.command'");
+		}
+
+		[Fact]
+		public async Task AccountListCommand_DelegatesToCliData_ReturnsEmptyArrayForEmptyDb()
+		{
+			var res = await SendAsync(new PipeRequest { Cmd = "account.list" });
+
+			res.Ok.Should().BeTrue();
+			JsonSerializer.SerializeToNode(res.Data)!.AsArray().Should().BeEmpty();
+		}
+
+		// ───────── 異常系（1接続の異常で待受ループが壊れないこと） ─────────
+
+		[Fact]
+		public async Task MalformedJson_ReturnsParseFailure_AndServerStaysUpForNextConnection()
+		{
+			var line = await SendRawLineAsync("{ これは JSON ではない");
+			line.Should().NotBeNull();
+			var res = JsonSerializer.Deserialize<PipeResponse>(line!)!;
+			res.Ok.Should().BeFalse();
+			res.Error.Should().StartWith("要求の解釈に失敗しました:");
+
+			// 直後の接続は影響を受けない（1接続の解釈失敗で AcceptLoop が落ちない回帰ガード）。
+			var ping = await SendAsync(new PipeRequest { Cmd = "ping" });
+			ping.Ok.Should().BeTrue();
+		}
+
+		[Fact]
+		public async Task EmptyLine_ClosesConnectionWithoutResponse()
+		{
+			// 空行（≒接続だけして何も送らないクライアント）は要求として扱わず、応答を書かずに閉じる。
+			var line = await SendRawLineAsync(string.Empty);
+
+			line.Should().BeNull("空行は無応答で接続を閉じる契約のため");
+		}
+
+		// ───────── stop（応答してからグレースフルに止める） ─────────
+
+		[Fact]
+		public async Task StopCommand_RespondsOk_ThenInvokesStopCallbackAfterResponding()
+		{
+			var res = await SendAsync(new PipeRequest { Cmd = "stop" });
+			res.Ok.Should().BeTrue();
+
+			var completed = await Task.WhenAny(_stopped.Task, Task.Delay(TimeSpan.FromSeconds(2)));
+			completed.Should().BeSameAs(_stopped.Task, "stop は応答を返してから ~150ms 後に onStop コールバックを呼ぶ契約のため");
+		}
+
+		// ───────── ヘルパ ─────────
+
+		private static async Task<PipeResponse> SendAsync(PipeRequest request, int connectTimeoutMs = 5000)
+		{
+			var line = await SendRawLineAsync(JsonSerializer.Serialize(request), connectTimeoutMs);
+			line.Should().NotBeNull("サーバから応答が返らなかった");
+			return JsonSerializer.Deserialize<PipeResponse>(line!)
+				?? throw new InvalidOperationException("応答の解釈に失敗しました。");
+		}
+
+		/// <summary>生の1行を送り、返ってきた生の1行（接続が応答なしで閉じられた場合は null）を返す。</summary>
+		private static async Task<string?> SendRawLineAsync(string rawLine, int connectTimeoutMs = 5000)
+		{
+			using var client = new NamedPipeClientStream(
+				".", CupperPipe.ReceiveServicePipeName, PipeDirection.InOut,
+				PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+			await client.ConnectAsync(connectTimeoutMs);
+
+			using var reader = new StreamReader(client, leaveOpen: true);
+			var writer = new StreamWriter(client, leaveOpen: true) { AutoFlush = true };
+			await writer.WriteLineAsync(rawLine);
+
+			using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+			var line = await reader.ReadLineAsync(cts.Token);
+
+			// 空行検証など、サーバが応答を書かずに即座に接続を閉じるケースでは、書き込み側の
+			// Dispose が既に壊れたパイプへ再 Flush して IOException になり得る（読み取りは完了済みのため無視してよい）。
+			try { writer.Dispose(); } catch (IOException) { }
+
+			return line;
+		}
+	}
+}
