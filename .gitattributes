@@ -1,0 +1,10 @@
+*.db filter=lfs diff=lfs merge=lfs -text
+
+# ソース/ドキュメントは UTF-8 + LF で統一
+*.cs    text eol=lf working-tree-encoding=UTF-8
+*.csproj text eol=lf working-tree-encoding=UTF-8
+*.sln   text eol=lf working-tree-encoding=UTF-8
+*.json  text eol=lf working-tree-encoding=UTF-8
+*.xaml  text eol=lf working-tree-encoding=UTF-8
+*.md    text eol=lf
+*.sql   text eol=lf

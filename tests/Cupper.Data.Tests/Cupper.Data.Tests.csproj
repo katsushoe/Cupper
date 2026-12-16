@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="coverlet.collector" Version="6.0.4" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
+    <!-- FluentAssertions は 8.x から商用ライセンスのため、OSS で安全な 7 系に固定する -->
+    <PackageReference Include="FluentAssertions" Version="7.*" />
+    <PackageReference Include="NSubstitute" Version="5.*" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Cupper.Data\Cupper.Data.csproj" />
+    <ProjectReference Include="..\..\src\Cupper.Mail\Cupper.Mail.csproj" />
+    <!-- 受信サイクル（MailReader / AccountManager）の検証用。実プロセッサを組み立ててテストする。 -->
+    <ProjectReference Include="..\..\src\Cupper.App\Cupper.App.csproj" />
+    <!-- ルーティング・Content-Type/POST ボディ解析の検証用（ソケットは開かない）。 -->
+    <ProjectReference Include="..\..\src\Cupper.Http\Cupper.Http.csproj" />
+    <!-- パイププロトコル（ServicePipeServer/CliData）の検証用。実パイプで接続する（隔離名を使用）。 -->
+    <ProjectReference Include="..\..\src\CupperService\CupperService.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+</Project>

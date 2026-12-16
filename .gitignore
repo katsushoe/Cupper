@@ -1,0 +1,29 @@
+.vs/
+bin/
+obj/
+*.user
+Logs/
+# ランタイム生成物（CupperService 管理領域）
+cupper_mail.db
+reputation.db
+key.dat
+
+# 非公開ドキュメント（DOC_STANDARD: 公開/非公開ドキュメント分離）
+# 実体は .local/ 配下に置き公開リポジトリへは出さない。
+# PRODUCT/SPEC/PROGRESS/TODO は .local/docs/、progress-chart は .local/progress/。
+.local/
+# AIエントリードキュメント（ルート＋各サブプロジェクト）も非公開。
+CLAUDE.md
+# AI 実行環境のローカル設定（エージェント定義・権限設定）も非公開。
+.claude/
+# 他タスクからの変更依頼書（CR）受け渡し用。ローカル運用ファイルのため非公開。
+CR_HANDOFF.md
+# タスク間メッセージ受け渡し用。同上。
+MESSAGE_QUEUE.md
+# 連携ファイルの排他ロックと更新中の一時ファイル。
+*_HANDOFF.md.lock
+*_HANDOFF.md.tmp
+*_HANDOFF.md.bak
+MESSAGE_QUEUE.md.lock
+MESSAGE_QUEUE.md.tmp
+MESSAGE_QUEUE.md.bak

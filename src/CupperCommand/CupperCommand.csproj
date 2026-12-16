@@ -1,0 +1,52 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>cupper</AssemblyName>
+    <RootNamespace>CupperCommand</RootNamespace>
+    <!-- 製品バージョン（製品ごとに独立。表示用は接尾辞可、数値版は4パート数値） -->
+    <Version>0.2.1.0</Version>
+    <AssemblyVersion>0.2.1.0</AssemblyVersion>
+    <FileVersion>0.2.1.0</FileVersion>
+    <Product>CupperCommand</Product>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!--
+      CLI は原則として薄いパイプクライアント。データ実行は CupperService 側（Cupper.App 参照は不要）。
+      Cupper.Data はバックエンド不要で動く `db migrate`（スキーマ初期化/マイグレーション）のためだけに参照する。
+    -->
+    <ProjectReference Include="..\Cupper.Core\Cupper.Core.csproj" />
+    <ProjectReference Include="..\Cupper.Data\Cupper.Data.csproj" />
+  </ItemGroup>
+
+  <!--
+    開発時、CLI(cupper) の成果物を CupperService の開発出力先へコピーする。
+    PATH に CupperService の dev 出力（..\CupperService\bin\$(Configuration)\net8.0）を
+    通しておけば、開発版 cupper が同居の開発版 CupperService を起動できる
+    （ResolveServiceExe は自分と同居する実行ファイルを最優先する）。
+    共有DLL（Cupper.Core / Cupper.Data 等）は CupperService 側の出力に既に存在するため、
+    CLI 固有ファイルのみコピーする。対象フォルダが存在する場合のみ実行（Release 等では無視）。
+
+    ※旧設定は `..\CupperStorm\bin\...` を指していたが、CupperStorm は Pro リポジトリへ移管済みで
+    　OSS には存在せず、Exists 条件により常に空振りしていた（2026-08-07 に付け替え）。
+  -->
+  <Target Name="CopyCliToDevServer" AfterTargets="Build">
+    <PropertyGroup>
+      <DevServerDir>$(MSBuildProjectDirectory)\..\CupperService\bin\$(Configuration)\net8.0\</DevServerDir>
+    </PropertyGroup>
+    <ItemGroup>
+      <CliArtifacts Include="$(TargetDir)cupper.exe;$(TargetDir)cupper.dll;$(TargetDir)cupper.runtimeconfig.json;$(TargetDir)cupper.deps.json" />
+    </ItemGroup>
+    <!-- CupperStorm 起動中などでコピーできなくてもビルドは止めない（dev 用の便宜コピー） -->
+    <Copy SourceFiles="@(CliArtifacts)"
+          DestinationFolder="$(DevServerDir)"
+          SkipUnchangedFiles="true"
+          ContinueOnError="true"
+          Condition="Exists('$(DevServerDir)')" />
+  </Target>
+
+</Project>

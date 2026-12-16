@@ -1,0 +1,65 @@
+<Project>
+
+  <!-- スイート共通のメタ情報のみ。バージョンは製品ごとに各 csproj で定義する
+       （Cupper 全体で揃える必要はなく、製品ごとに異なってよい）。 -->
+  <PropertyGroup>
+    <Company>Akatsukisoft</Company>
+    <Authors>Akatsukisoft</Authors>
+  </PropertyGroup>
+
+  <!-- ============================================================
+       GUI 方針の機械的強制（AI_COMMON_PROMPT.md「GUIデザイン方針」準拠）
+       Form / UserControl を継承するクラスを含む *.cs に対応する
+       *.Designer.cs が無ければビルドを失敗させる。
+       ＝「コードのみのフォーム」を禁止し、Designer 構成を強制する。
+       緊急回避は <EnforceWinFormsDesigner>false</EnforceWinFormsDesigner> で無効化可。
+       ============================================================ -->
+  <UsingTask TaskName="CheckWinFormsDesigner"
+             TaskFactory="RoslynCodeTaskFactory"
+             AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <Files ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
+      <Violations ParameterType="System.String" Output="true" />
+    </ParameterGroup>
+    <Task>
+      <Using Namespace="System" />
+      <Using Namespace="System.IO" />
+      <Using Namespace="System.Text" />
+      <Using Namespace="System.Text.RegularExpressions" />
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        // クラス宣言の基底に Form / UserControl が含まれるか（BaseForm 等は語境界で除外）。
+        var rxBase = new Regex(@"class\s+\w+\s*:\s*[^{]*\b(Form|UserControl)\b");
+        // InitializeComponent の「定義」（呼び出しではなく）を持つか。
+        var rxInit = new Regex(@"void\s+InitializeComponent\s*\(");
+        var sb = new StringBuilder();
+        foreach (var item in Files)
+        {
+            var path = item.GetMetadata("FullPath");
+            if (string.IsNullOrEmpty(path) || !File.Exists(path)) continue;
+            if (path.EndsWith(".Designer.cs", StringComparison.OrdinalIgnoreCase)) continue;
+            string text;
+            try { text = File.ReadAllText(path); } catch { continue; }
+            if (!rxBase.IsMatch(text)) continue;
+
+            // 合格条件：対応する *.Designer.cs が在る、または当ファイル内に
+            // InitializeComponent 定義（＝デザイナ形式のレイアウト）が在る。
+            var designer = path.Substring(0, path.Length - 3) + ".Designer.cs";
+            bool ok = File.Exists(designer) || rxInit.IsMatch(text);
+            if (!ok) sb.AppendLine(path);
+        }
+        Violations = sb.ToString();
+      ]]></Code>
+    </Task>
+  </UsingTask>
+
+  <Target Name="EnforceWinFormsDesigner"
+          BeforeTargets="CoreCompile"
+          Condition="'$(EnforceWinFormsDesigner)' != 'false'">
+    <CheckWinFormsDesigner Files="@(Compile)">
+      <Output TaskParameter="Violations" PropertyName="_WinFormsDesignerViolations" />
+    </CheckWinFormsDesigner>
+    <Error Condition="'$(_WinFormsDesignerViolations)' != ''"
+           Text="GUI方針違反（AI_COMMON_PROMPT.md）：次の Form/UserControl に対応する *.Designer.cs がありません。コードのみのフォームは禁止です。Designer 構成（partial + *.Designer.cs + .resx）で作成してください：%0A$(_WinFormsDesignerViolations)" />
+  </Target>
+
+</Project>
