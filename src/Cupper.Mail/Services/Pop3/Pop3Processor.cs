@@ -150,8 +150,9 @@ namespace Cupper.Mail.Services.Pop3
 				if (!_client.IsSecure)
 					CpLog.Warn($"[POP3] 暗号化されていない接続で認証します。パスワードが平文で送信されます(acct={_accountId}, host={pop3acc.Pop3Host}:{pop3acc.Pop3Port}, ssl={pop3acc.Pop3Ssl})。SSL/StartTLS の使用を強く推奨します。");
 
-				// SASL 非対応サーバー向けに plain USER/PASS へフォールバック
-				_client.AuthenticationMechanisms.Clear();
+				// SASL 非対応サーバー向けに plain USER/PASS へフォールバック。
+				// 全機構を捨てず、OAuth2 系（XOAUTH2/OAUTHBEARER）だけ候補に残す（挙動は変わらない。詳細は SaslMechanismPolicy）。
+				SaslMechanismPolicy.RestrictToOAuthFamily(_client.AuthenticationMechanisms);
 				await _client.AuthenticateAsync(baseacc.MailAddress, baseacc.Password, ct).ConfigureAwait(false);
 			}
 		}
