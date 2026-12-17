@@ -5,10 +5,10 @@ $installer = New-Object -ComObject WindowsInstaller.Installer
 $db = $installer.OpenDatabase($path, 0)
 function Read-MsiColumn([string]$Query) {
     $view = $db.OpenView($Query)
-    $view.Execute()
+    [void]$view.Execute()
     try {
         while ($record = $view.Fetch()) { $record.StringData(1) }
-    } finally { $view.Close() }
+    } finally { [void]$view.Close() }
 }
 $version = Read-MsiColumn "SELECT ``Value`` FROM ``Property`` WHERE ``Property``='ProductVersion'"
 $vendor = Read-MsiColumn "SELECT ``Value`` FROM ``Property`` WHERE ``Property``='Manufacturer'"
