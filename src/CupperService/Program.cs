@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 using System.IO.Pipes;
 using System.Linq;
@@ -21,61 +21,81 @@ namespace CupperService
 	{
 		private static async Task<int> Main(string[] args)
 		{
-			// CupperHome = CupperService.exe（$ROOT\bin\service）の 2 つ上 = $ROOT
-			CupperHome.SetRootFromExecutable(2);
+			AppDomain.CurrentDomain.UnhandledException += (_, e) => Report((Exception)e.ExceptionObject);
+			TaskScheduler.UnobservedTaskException += (_, e) => { Report(e.Exception); e.SetObserved(); };
+			try
+			{
+				CupperHome.SetRootFromExecutable(2);
+				if (OperatingSystem.IsWindows() && args is ["--service"])
+				{
+					using var service = new WindowsHost();
+					System.ServiceProcess.ServiceBase.Run(service);
+					return service.ExitCode;
+				}
+				if (args.Length != 0) return 2;
+				var stop = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+				await using var runtime = new ServiceRuntime();
+				await runtime.StartAsync(() => stop.TrySetResult());
+				await stop.Task;
+				return 0;
+			}
+			catch (Exception ex) { Report(ex); return 1; }
+		}
 
+		internal static void Report(Exception ex)
+		{
+			CpLog.Err("CupperService: 実行エラー", ex);
+			Console.Error.WriteLine(JsonSerializer.Serialize(new { error = ex.GetType().Name, message = ex.Message }));
+		}
+	}
+
+	/// <summary>対話起動と SCM で共用する受信処理と排他ハンドル。</summary>
+	internal sealed class ServiceRuntime : IAsyncDisposable
+	{
+		private Mutex? _pipeLock, _dbLock;
+		private ServicePipeServer? _server;
+		private CupperFacade? _facade;
+
+		private static Mutex Reserve(string name)
+		{
+			// ハンドルの生存期間で排他し、非同期処理のスレッド移動に依存しない。
+			var handle = new Mutex(false, name, out bool created);
+			if (created) return handle;
+			handle.Dispose();
+			throw new InvalidOperationException("同じパイプまたはメールDBを使用中です。");
+		}
+
+		internal async Task StartAsync(Action? stop)
+		{
 			CpLog.Init();
 			CpLog.Buffered = false;
-
-			// 多重起動防止（DB 単一所有・単一ライタの前提を守る）。
-			// パイプ名単位で排他し、EXE 直接起動・`cupper service start` の TOCTOU いずれの経路でも二重化させない。
-			using var singleInstance = new Mutex(initiallyOwned: true, CupperSingleInstance.ForPipe(CupperPipe.ReceiveServicePipeName), out bool createdNew);
-			if (!createdNew)
-			{
-				CpLog.Err("CupperService: 既に起動しています（多重起動は DB を破壊するため中止します）。");
-				Console.Error.WriteLine("CupperService は既に起動しています。");
-				return 1;
-			}
-
-			// メールDB ファイル単位でも排他する。パイプ名は CUPPER_PIPE_SUFFIX、DB パスは CUPPER_MAILDB で
-			// 独立に決まるため、パイプ名だけの排他ではサフィックスを変えるだけで同一 DB に二重ライタを作れてしまう
-			// （隔離スモークで DB を分け忘れた場合が該当）。多重ライタは DB をサイレントに破壊し復旧手段がない。
-			var mailDbFilePath = Cupper.Data.MailDbConnection.MailDbFilePath;
-			using var dbSingleInstance = new Mutex(initiallyOwned: true, CupperSingleInstance.ForMailDb(mailDbFilePath), out bool dbCreatedNew);
-			if (!dbCreatedNew)
-			{
-				CpLog.Err($"CupperService: 同じメールDB を使うプロセスが既に起動しています（多重起動は DB を破壊するため中止します）: {mailDbFilePath}");
-				Console.Error.WriteLine($"同じメールDB を使う CupperService が既に起動しています: {mailDbFilePath}");
-				Console.Error.WriteLine("隔離環境で起動する場合は CUPPER_PIPE_SUFFIX だけでなく CUPPER_MAILDB も分けてください。");
-				return 1;
-			}
-
-			// アカウントパスワード等の復号に使う暗号化キーを初期化する。
-			// key.dat は CupperStorm/CupperAgent と共有（$ROOT\Storm\dat\key.dat）。
-			// 未初期化だと CryptoUtil.Decrypt が失敗を握りつぶして暗号文をそのまま返し、認証が全て失敗する。
+			_pipeLock = Reserve(CupperSingleInstance.ForPipe(CupperPipe.ReceiveServicePipeName));
+			_dbLock = Reserve(CupperSingleInstance.ForMailDb(Cupper.Data.MailDbConnection.MailDbFilePath));
 			CryptoUtil.Init(Path.Combine(CupperHome.For(CupperHome.Storm), "dat", "key.dat"));
+			Cupper.Data.MailDbSchema.Initialize();
+			_facade = Composition.Create();
+			CliData.App = _facade;
+			await ResumeAsync();
+			_server = new ServicePipeServer(_facade, stop);
+			_server.Start();
+			CpLog.Info("CupperService: 受信と待受を開始しました。");
+		}
 
-			// メールDB（$ROOT\DB\cupper_mail.db）のスキーマを初期化する。
-			// 無ければ新規作成・既存 DB には不足カラムを追加する（OSS 単体で DB を完結させる）。
-			try { Cupper.Data.MailDbSchema.Initialize(); }
-			catch (Exception ex) { CpLog.Err($"CupperService: DB スキーマ初期化に失敗しました: {ex.Message}", ex); }
+		internal Task PauseAsync() => _facade!.StopBackgroundReceiveAsync();
+		internal Task ResumeAsync() => _facade!.StartBackgroundReceiveAsync();
 
-			var facade = Composition.Create();
-			CliData.App = facade; // データコマンドはこの単一ファサードで実行（DB 単一所有・単一ライタ）
-			try { await facade.StartBackgroundReceiveAsync(); }
-			catch (Exception ex) { CpLog.Err($"CupperService: 受信開始に失敗しました: {ex.Message}", ex); }
-
-			var stop = new TaskCompletionSource();
-			var server = new ServicePipeServer(facade, () => stop.TrySetResult());
-			server.Start();
-			CpLog.Info("CupperService: バックグラウンド受信を開始し、コマンド待受を開始しました。");
-
-			await stop.Task;
-
-			server.Stop();
-			try { await facade.StopBackgroundReceiveAsync(); } catch { /* 終了時のため無視 */ }
-			CpLog.Info("CupperService: 停止しました。");
-			return 0;
+		public async ValueTask DisposeAsync()
+		{
+			try
+			{
+				if (_server != null) await _server.ShutdownAsync();
+				if (_facade != null) await PauseAsync();
+			}
+			finally
+			{
+				_dbLock?.Dispose();
+				_pipeLock?.Dispose();
+			}
 		}
 	}
 
@@ -83,11 +103,11 @@ namespace CupperService
 	internal sealed class ServicePipeServer
 	{
 		private readonly CupperFacade _facade;
-		private readonly Action _onStop;
+		private readonly Action? _onStop;
 		private CancellationTokenSource? _cts;
 		private Task? _loop;
 
-		public ServicePipeServer(CupperFacade facade, Action onStop)
+		public ServicePipeServer(CupperFacade facade, Action? onStop)
 		{
 			_facade = facade;
 			_onStop = onStop;
@@ -97,7 +117,7 @@ namespace CupperService
 		{
 			if (_loop != null) return;
 			_cts = new CancellationTokenSource();
-			_loop = Task.Run(() => AcceptLoopAsync(_cts.Token));
+			_loop = AcceptLoopAsync(CreatePipe(), _cts.Token);
 		}
 
 		public void Stop()
@@ -106,25 +126,45 @@ namespace CupperService
 			catch (Exception ex) { CpLog.Err($"ServicePipeServer: 停止時エラー: {ex.Message}", ex); }
 		}
 
-		private async Task AcceptLoopAsync(CancellationToken ct)
+		private NamedPipeServerStream CreatePipe()
 		{
+			if (OperatingSystem.IsWindows() && _onStop == null)
+				return ServicePipeSecurity.CreateServer(CupperPipe.ReceiveServicePipeName, []);
+			return new NamedPipeServerStream(CupperPipe.ReceiveServicePipeName, PipeDirection.InOut,
+				1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+		}
+
+		internal async Task ShutdownAsync()
+		{
+			Stop();
+			if (_loop != null) await _loop;
+			_cts?.Dispose();
+		}
+
+		private async Task AcceptLoopAsync(NamedPipeServerStream server, CancellationToken ct)
+		{
+			using (server)
 			while (!ct.IsCancellationRequested)
 			{
 				try
 				{
-					// 接続処理は直列（1接続ずつ）なのでインスタンスは 1 本で足りる。
-					// maxNumberOfServerInstances=1 で他プロセスによる同名パイプの割り込み作成（スクワッティング）を防ぎ、
-					// CurrentUserOnly で別ユーザーからの接続を拒否する。
-					using var server = new NamedPipeServerStream(
-						CupperPipe.ReceiveServicePipeName, PipeDirection.InOut,
-						maxNumberOfServerInstances: 1,
-						PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
-
 					await server.WaitForConnectionAsync(ct);
 					await HandleAsync(server, ct);
 				}
-				catch (OperationCanceledException) { break; }
-				catch (Exception ex) { CpLog.Err($"ServicePipeServer: 接続処理でエラー: {ex.Message}", ex); }
+				catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
+				catch (Exception ex) { CpLog.Err("ServicePipeServer: 接続処理エラー", ex); }
+				finally
+				{
+					if (server.IsConnected)
+					{
+						// 切断は未読の応答を破棄するため、クライアントが読み切るまで待ってから切る。
+						if (OperatingSystem.IsWindows())
+						{
+							try { server.WaitForPipeDrain(); } catch (Exception) { /* 相手が先に切断済み */ }
+						}
+						server.Disconnect();
+					}
+				}
 			}
 		}
 
@@ -167,7 +207,7 @@ namespace CupperService
 
 			// stop は応答を返してからグレースフルに止める
 			if (res.Ok && cmd == "stop")
-				_ = Task.Run(async () => { await Task.Delay(150); _onStop(); });
+				_ = Task.Run(async () => { await Task.Delay(150); _onStop?.Invoke(); });
 		}
 
 		private async Task<PipeResponse> DispatchAsync(string cmd, Dictionary<string, object>? args)
@@ -177,6 +217,7 @@ namespace CupperService
 				case "ping":
 					return PipeResponse.Success(new { pong = true, version = Version, pid = Environment.ProcessId });
 
+				case "stop" when _onStop == null: return PipeResponse.Failure("Windows サービスは SCM から停止してください。");
 				case "stop":
 					return PipeResponse.Success(new { status = "Stopping", pid = Environment.ProcessId });
 

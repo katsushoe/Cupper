@@ -1,0 +1,32 @@
+﻿<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="CupperService" Manufacturer="Akatsukisoft" Version="$(Version)"
+           UpgradeCode="DE7F4BF5-A49C-410F-9C1A-085A94ED470E" Scope="perMachine" InstallerVersion="500">
+    <MajorUpgrade Schedule="afterInstallInitialize" DowngradeErrorMessage="A newer version of CupperService is installed." />
+    <MediaTemplate EmbedCab="yes" />
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="Vendor" Name="Akatsukisoft">
+        <Directory Id="INSTALLFOLDER" Name="Cupper">
+          <Directory Id="Bin" Name="bin">
+            <Directory Id="Backend" Name="service" />
+          </Directory>
+        </Directory>
+      </Directory>
+    </StandardDirectory>
+    <Feature Id="Main" Title="CupperService" Level="1">
+      <ComponentGroupRef Id="Payload"/>
+    </Feature>
+    <ComponentGroup Id="Payload">
+      <Files Directory="Bin" Include="$(Stage)\cli\**" />
+      <Files Directory="Backend" Include="$(Stage)\service\**">
+        <Exclude Files="$(Stage)\service\CupperService.exe" />
+      </Files>
+      <Component Id="Host" Directory="Backend" Guid="44CA40C3-A043-46A3-9F55-1145EE67894B">
+        <File Id="HostExe" Source="$(Stage)\service\CupperService.exe" KeyPath="yes" />
+        <ServiceInstall Id="InstallHost" Name="CupperService" DisplayName="CupperService"
+                        Type="ownProcess" Start="auto" ErrorControl="normal" Vital="yes"
+                        Arguments="--service" Account="LocalSystem" />
+        <ServiceControl Id="ControlHost" Name="CupperService" Start="install" Stop="both" Remove="uninstall" Wait="yes"/>
+      </Component>
+    </ComponentGroup>
+  </Package>
+</Wix>

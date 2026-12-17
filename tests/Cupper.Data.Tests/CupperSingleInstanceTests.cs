@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 using System.Threading;
 using Cupper.Core.Ipc;
@@ -19,10 +19,10 @@ namespace Cupper.Data.Tests
 		// ───────── パイプ名単位 ─────────
 
 		[Fact]
-		public void ForPipe_UsesSessionLocalScopeAndSingleSuffix()
+		public void ForPipe_UsesGlobalScopeAndSingleSuffix()
 		{
 			CupperSingleInstance.ForPipe("cupper.service.cmd")
-				.Should().Be(@"Local\cupper.service.cmd.single");
+				.Should().Be(@"Global\cupper.service.cmd.single");
 		}
 
 		[Fact]
@@ -79,8 +79,8 @@ namespace Cupper.Data.Tests
 			// Mutex 名にはスコープ接頭辞を除き `\` を使えない。パスは `\` と `:` を含むためそのまま使えない。
 			var name = CupperSingleInstance.ForMailDb(@"F:\Cupper\DB\cupper_mail.db");
 
-			name.Should().StartWith(@"Local\");
-			name.Substring(@"Local\".Length).Should().NotContainAny(@"\", ":", "/");
+			name.Should().StartWith(@"Global\");
+			name.Substring(@"Global\".Length).Should().NotContainAny(@"\", ":", "/");
 			name.Length.Should().BeLessThan(260, "Mutex 名の上限を超えてはならない");
 		}
 

@@ -8,9 +8,9 @@
     <AssemblyName>cupper</AssemblyName>
     <RootNamespace>CupperCommand</RootNamespace>
     <!-- 製品バージョン（製品ごとに独立。表示用は接尾辞可、数値版は4パート数値） -->
-    <Version>0.2.1.0</Version>
-    <AssemblyVersion>0.2.1.0</AssemblyVersion>
-    <FileVersion>0.2.1.0</FileVersion>
+    <Version>1.0.0.0</Version>
+    <AssemblyVersion>1.0.0.0</AssemblyVersion>
+    <FileVersion>1.0.0.0</FileVersion>
     <Product>CupperCommand</Product>
   </PropertyGroup>
 
@@ -19,6 +19,7 @@
       CLI は原則として薄いパイプクライアント。データ実行は CupperService 側（Cupper.App 参照は不要）。
       Cupper.Data はバックエンド不要で動く `db migrate`（スキーマ初期化/マイグレーション）のためだけに参照する。
     -->
+    <PackageReference Include="System.ServiceProcess.ServiceController" Version="8.0.1" />
     <ProjectReference Include="..\Cupper.Core\Cupper.Core.csproj" />
     <ProjectReference Include="..\Cupper.Data\Cupper.Data.csproj" />
   </ItemGroup>

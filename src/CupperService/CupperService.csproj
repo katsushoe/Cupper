@@ -8,13 +8,14 @@
     <AssemblyName>CupperService</AssemblyName>
     <RootNamespace>CupperService</RootNamespace>
     <!-- 製品バージョン（製品ごとに独立） -->
-    <Version>0.2.1.0</Version>
-    <AssemblyVersion>0.2.1.0</AssemblyVersion>
-    <FileVersion>0.2.1.0</FileVersion>
+    <Version>1.0.0.0</Version>
+    <AssemblyVersion>1.0.0.0</AssemblyVersion>
+    <FileVersion>1.0.0.0</FileVersion>
     <Product>CupperService</Product>
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="System.ServiceProcess.ServiceController" Version="8.0.1" />
     <ProjectReference Include="..\Cupper.Core\Cupper.Core.csproj" />
     <ProjectReference Include="..\Cupper.App\Cupper.App.csproj" />
   </ItemGroup>

@@ -1,4 +1,4 @@
-using Cupper.Core.Ipc;
+﻿using Cupper.Core.Ipc;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -30,7 +30,19 @@ namespace CupperCommand
 		private static async Task<int> Main(string[] args)
 		{
 			// CupperHome = cupper.exe（$ROOT\bin）の 1 つ上 = $ROOT
+			try { return await RunAsync(args); }
+			catch (Exception ex)
+			{
+				Console.Error.WriteLine(JsonSerializer.Serialize(new { error = ex.GetType().Name, message = ex.Message }));
+				return 1;
+			}
+		}
+
+		private static async Task<int> RunAsync(string[] args)
+		{
 			Cupper.Core.CupperHome.SetRootFromExecutable(1);
+			if (OperatingSystem.IsWindows() && WindowsService.InstalledLayout)
+				Cupper.Core.CupperHome.SetRoot(Path.Combine(AppContext.BaseDirectory, "..", "data"));
 
 			if (args.Length == 0 || args[0] is "-h" or "--help" or "help")
 			{
@@ -56,13 +68,16 @@ namespace CupperCommand
 			if (cmd == "service")
 			{
 				var verb = (args.Length >= 2 ? args[1] : string.Empty).Trim().ToLowerInvariant();
+				if (OperatingSystem.IsWindows() && WindowsService.InstalledLayout)
+					return await WindowsService.ControlAsync(verb);
+
 				switch (verb)
 				{
 					case "start":  return await ServiceStartAsync();
 					case "stop":   return await ServiceSendAsync("stop", "CupperService は起動していません。");
 					case "status": return await ServiceStatusAsync();
 					default:
-						Console.Error.WriteLine("使い方: cupper service start|stop|status");
+						Console.Error.WriteLine("使い方: cupper service start|stop|status|pause|resume|register|unregister");
 						return 1;
 				}
 			}
@@ -358,10 +373,13 @@ namespace CupperCommand
 			pipeName ??= CupperPipe.StormCommandPipeName;
 
 			// CurrentUserOnly: 別ユーザーが同名パイプを立てた場合（なりすまし）に接続を拒否する。
+			var scm = OperatingSystem.IsWindows() && WindowsService.InstalledLayout && pipeName == CupperPipe.ReceiveServicePipe;
 			using var client = new NamedPipeClientStream(
-				".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+				".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous | (scm ? PipeOptions.None : PipeOptions.CurrentUserOnly), System.Security.Principal.TokenImpersonationLevel.Identification);
 
 			await client.ConnectAsync(connectTimeoutMs);
+			if (OperatingSystem.IsWindows() && scm)
+				ServicePipeSecurity.VerifyServiceOwner(client);
 
 			using var writer = new StreamWriter(client, leaveOpen: true) { AutoFlush = true };
 			using var reader = new StreamReader(client, leaveOpen: true);
@@ -737,18 +755,7 @@ namespace CupperCommand
 			var dbPath = Cupper.Data.MailDbConnection.MailDbFilePath;
 			var existedBefore = File.Exists(dbPath);
 
-			using var dbLock = new Mutex(initiallyOwned: false, CupperSingleInstance.ForMailDb(dbPath));
-			bool acquired;
-			try
-			{
-				acquired = dbLock.WaitOne(TimeSpan.Zero);
-			}
-			catch (AbandonedMutexException)
-			{
-				// 前の所有者が Mutex を解放せずに落ちた。所有権はこの呼び出しへ移っている。
-				acquired = true;
-			}
-
+			using var dbLock = new Mutex(false, CupperSingleInstance.ForMailDb(dbPath), out bool acquired);
 			if (!acquired)
 			{
 				Console.Error.WriteLine($"このメールDB を使用中のプロセスがあります: {dbPath}");
@@ -776,10 +783,6 @@ namespace CupperCommand
 				Console.Error.WriteLine($"スキーマの初期化に失敗しました: {ex.Message}");
 				return 1;
 			}
-			finally
-			{
-				dbLock.ReleaseMutex();
-			}
 		}
 
 		/// <summary>args から "--name value" の value を取り出す（無ければ null）。</summary>
@@ -802,6 +805,8 @@ namespace CupperCommand
 		{
 			Console.WriteLine("cupper - Cupper ローカルコマンド CLI");
 			Console.WriteLine();
+			Console.WriteLine("  cupper service start|stop|status （停止はプロセス終了）");
+			Console.WriteLine("  MSI 版: cupper service register|unregister|pause|resume （一時停止は定期受信のみ）");
 			Console.WriteLine("使い方:");
 			Console.WriteLine("  cupper <command> [json-args]");
 			Console.WriteLine();

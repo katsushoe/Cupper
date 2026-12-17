@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 using System.Security.Cryptography;
 using System.Text;
@@ -16,15 +16,11 @@ namespace Cupper.Core.Ipc
 	/// 多重ライタは DB をサイレントに破壊し、復旧手段がない。
 	/// </summary>
 	/// <remarks>
-	/// スコープは <c>Local\</c>（Windows セッション単位）である。
-	/// したがって別セッション間（LocalSystem のサービスと対話セッションのプロセス等）では排他しない。
-	/// <c>Global\</c> は <c>SeCreateGlobalPrivilege</c> を要求し、非管理者の対話セッションでは
-	/// 作成に失敗して起動不能になり得るため採用していない。この制約は既知。
-	/// </remarks>
+	/// Windows の全セッションで同名の Mutex を共有する。アクセス拒否時もローカルへ退避しない。</remarks>
 	public static class CupperSingleInstance
 	{
-		/// <summary>Mutex 名のスコープ接頭辞（セッションローカル）。</summary>
-		private const string Scope = "Local\\";
+		/// <summary>Mutex 名のスコープ接頭辞（全セッション共通）。</summary>
+		private const string Scope = "Global\\";
 
 		/// <summary>パイプ名単位の排他名。同一パイプ名での待受二重化を防ぐ。</summary>
 		public static string ForPipe(string pipeName)
