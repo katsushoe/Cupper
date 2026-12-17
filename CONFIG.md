@@ -62,4 +62,5 @@ $ROOT\
 > ⚠️ `CUPPER_PIPE_SUFFIX` は**接続する側（`cupper` CLI）と待ち受ける側（CupperService）の両方に同じ値**を設定すること。片側だけに設定すると CLI がサービスに接続できない。
 > ⚠️ 隔離実行では `CUPPER_HOME`（または `CUPPER_MAILDB`）も併せて隔離先へ向け、実運用 DB を共有しないこと（DB はバックエンドの単独所有が前提）。
 > **CupperService はパイプ名単位に加えてメールDB ファイル単位でも多重起動を拒否する。** `CUPPER_PIPE_SUFFIX` だけを変えて DB を分けずに起動すると、2 つ目は「同じメールDB を使う CupperService が既に起動しています」で終了コード 1 になる（多重ライタによる DB 破壊を防ぐため）。
-> なお DB 単位の排他は Windows セッション単位（`Local\`）である。**別セッション間（LocalSystem のサービスと対話セッションのプロセス等）では排他されない**点は既知の制約。
+> 多重起動の排他（パイプ名単位・メールDB 単位）は Windows の全セッション共通（`Global\`）である。LocalSystem のサービスと対話セッションの CupperService も互いに排他される。
+> MSI 版（`%ProgramFiles%\Akatsukisoft\Cupper`）をサービスとして動かす場合、データは `<インストール先>\data`（SYSTEM／Administrators のみアクセス可）に置かれる。

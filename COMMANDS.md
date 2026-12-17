@@ -66,6 +66,20 @@ AI が自己検証する際の正コマンドと、`cupper` CLI / 運用コマ�
 | `cupper service stop` | CupperService を停止（名前付きパイプ `cupper.service.cmd` 経由） |
 | `cupper service status` | CupperService の状況（バックグラウンド受信のアカウント別進捗＋エラー） |
 
+### Windows サービス（MSI 版）
+MSI 版（`%ProgramFiles%\Akatsukisoft\Cupper\bin` に配置・既定パイプ名）では、`cupper service` は Windows サービス `CupperService`（LocalSystem・自動起動）をサービス制御マネージャ（SCM）経由で操作する。上記の別ウィンドウ起動／パイプ停止は使わない。
+
+| コマンド | 役割 |
+| :--- | :--- |
+| `cupper service start` / `stop` | サービスの起動／停止（SCM） |
+| `cupper service pause` / `resume` | 定期受信のみ一時停止／再開（コマンド待受は継続） |
+| `cupper service status` | サービスの状態（Running／Stopped／Paused 等） |
+| `cupper service register` / `unregister` | サービスの登録／解除（解除は停止後。MSI が登録するため通常は不要） |
+
+- **管理者（昇格）で実行すること。** サービスのコマンドパイプは SYSTEM／Administrators のみ接続でき、`register`／`unregister`／`start`／`stop` も管理者権限が必要。昇格していないユーザーの CLI は接続できない。
+- CLI は接続先パイプの所有者が SYSTEM であることを確認してから通信する（同名パイプのなりすまし対策）。
+- 通常の `cupper service stop`（パイプ経由の停止）はサービス版では受け付けず、SCM から停止する。
+
 ## account（アカウント管理） ⬜
 | コマンド | 役割 |
 | :--- | :--- |
@@ -249,3 +263,13 @@ dotnet publish src\CupperCommand\CupperCommand.csproj -c Release -o "$Root\bin"
 dotnet publish src\CupperService\CupperService.csproj -c Release -o "$Root\bin\service"
 ```
 - **コミット≠デプロイ**。稼働反映には再発行が必要。
+
+## MSI パッケージ（Windows サービス配布）
+```powershell
+# WiX Toolset（wix コマンド）が必要。出力: installer\bin\CupperService-<版>-x64.msi と .sha256
+.\installer\Build.ps1
+# MSI の内容検証（版・提供元・同梱ファイル・サービス定義・アップグレード規則・SHA256）
+.\installer\Test-Package.ps1 -Path .\installer\bin\CupperService-<版>-x64.msi
+```
+- MSI は `%ProgramFiles%\Akatsukisoft\Cupper` に `bin`（cupper）と `bin\service`（CupperService）を配置し、サービス `CupperService` を登録・起動する。
+- 実機でのインストール・SCM 起動の確認は管理者環境が必要（未実施。TODO の G5-V1 と併せて確認する）。
