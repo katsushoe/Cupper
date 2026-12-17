@@ -429,6 +429,71 @@ WHERE ""account_type"" = @account_type AND ""account_id"" = @account_id
 			=> _dbAccount.DeleteAsync(conn, _accountId, ct);
 	}
 
+	/// <summary>
+	/// アカウントの表示順をまとめて確定する。渡された順序どおりに 0 始まりの連番（<c>sort_order</c>）を振る。
+	/// 1 トランザクションで行い、1 件でも存在しない ID が混じっていれば何も変えずに <c>false</c> を返す
+	/// （「全部反映されるか、何も変わらないか」）。ID の重複も同じく不成立とする（連番が一意に決まらないため）。
+	/// 空または null の場合は何もせず <c>true</c>。呼び出し側は常に全アカウントの ID を渡す前提で、
+	/// 一覧に含まれない既存アカウントの扱いは規定しない。
+	/// </summary>
+	public sealed class ReorderAccountsCommand : CommandBase<OpenedConnection, bool>
+	{
+		private readonly IReadOnlyList<long> _orderedAccountIds;
+
+		public ReorderAccountsCommand(IReadOnlyList<long>? orderedAccountIds)
+		{
+			_orderedAccountIds = orderedAccountIds ?? Array.Empty<long>();
+		}
+
+		public override string Name => $"ReorderAccounts[{_orderedAccountIds.Count}]";
+
+		protected override async Task<bool> RunAsync(OpenedConnection conn, CancellationToken ct)
+		{
+			if (_orderedAccountIds.Count == 0) return true;
+
+			// 重複 ID は連番が一意に決まらない。書き込み前に拒否する。
+			if (new HashSet<long>(_orderedAccountIds).Count != _orderedAccountIds.Count) return false;
+
+			const string sql = "UPDATE accounts SET sort_order = @i WHERE ID = @id;";
+
+			var trans = conn.BeginTransaction();
+			try
+			{
+				for (var i = 0; i < _orderedAccountIds.Count; i++)
+				{
+					await using var cmd = conn.CreateCommand();
+					cmd.CommandText = sql;
+
+					var pi = cmd.CreateParameter();
+					pi.ParameterName = "@i";
+					pi.Value = i;
+					cmd.Parameters.Add(pi);
+
+					var pid = cmd.CreateParameter();
+					pid.ParameterName = "@id";
+					pid.Value = _orderedAccountIds[i];
+					cmd.Parameters.Add(pid);
+
+					var affected = await cmd.ExecuteNonQueryAsync(ct);
+					if (affected == 0)
+					{
+						// 存在しない ID。ここまでの更新を取り消して不成立を返す（想定内の拒否＝例外にしない）。
+						trans.Rollback();
+						return false;
+					}
+				}
+
+				trans.Commit();
+				return true;
+			}
+			catch
+			{
+				trans.Rollback();
+				throw;
+			}
+		}
+	}
+
 	/// <summary>ドメインを許可リストに追加する。</summary>
 	public sealed class AllowDomainCommand : CommandBase<OpenedConnection, bool>
 	{

@@ -148,6 +148,18 @@ namespace Cupper.Data
 				CpLog.Info("MailDbSchema: account_options.list_columns カラムを追加しました。");
 			}
 
+			// accounts.sort_order（アカウントの表示順。昇順・同値は ID 昇順）
+			// 既存行は全行 DEFAULT 0 で追加される＝マイグレーション直後は従来の表示順（ID 順）のまま。
+			// 並び順を明示的に振るのは、利用者が並べ替えを確定したとき（ReorderAccountsAsync）だけ。
+			// 共有スキーマの正本は本 OSS（Pro は MailDbSchema.MigrateSchema を呼ぶ）のため、Pro 側のミラーは不要。
+			if (!ColumnExists(conn, "accounts", "sort_order"))
+			{
+				using var cmd = conn.CreateCommand();
+				cmd.CommandText = @"ALTER TABLE ""accounts"" ADD COLUMN ""sort_order"" INTEGER NOT NULL DEFAULT 0;";
+				cmd.ExecuteNonQuery();
+				CpLog.Info("MailDbSchema: accounts.sort_order カラムを追加しました。");
+			}
+
 			// mails.search_text（全文検索インデックス用の正規化済みテキスト）
 			if (!ColumnExists(conn, "mails", "search_text"))
 			{
@@ -688,6 +700,7 @@ CREATE TABLE IF NOT EXISTS ""accounts"" (
     ""smtp_host""    TEXT    NOT NULL DEFAULT '',
     ""smtp_port""    INTEGER NOT NULL DEFAULT 0,
     ""smtp_ssl""     TEXT    NOT NULL DEFAULT 'None',
+    ""sort_order""   INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY(""ID"" AUTOINCREMENT)
 );
 

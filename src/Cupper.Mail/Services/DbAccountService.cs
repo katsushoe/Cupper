@@ -38,7 +38,9 @@ INSERT INTO accounts
 
     smtp_host,
     smtp_port,
-    smtp_ssl
+    smtp_ssl,
+
+    sort_order
 )
 VALUES
 (
@@ -57,7 +59,10 @@ VALUES
 
     @smtp_host,
     @smtp_port,
-    @smtp_ssl
+    @smtp_ssl,
+
+    -- 新規アカウントは常に末尾へ追加する（dto.SortOrder は使わない）。0 件からの最初の追加は 0。
+    (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM accounts)
 );
 SELECT last_insert_rowid();";
 
@@ -93,7 +98,9 @@ SELECT
 
     smtp_host,
     smtp_port,
-    smtp_ssl
+    smtp_ssl,
+
+    sort_order
 FROM accounts
 WHERE ID = @id;";
 
@@ -134,9 +141,11 @@ SELECT
 
     smtp_host,
     smtp_port,
-    smtp_ssl
+    smtp_ssl,
+
+    sort_order
 FROM accounts
-ORDER BY ID;";
+ORDER BY sort_order, ID;";
 
 			var list = new List<AccountDTO>();
 
@@ -239,7 +248,9 @@ SELECT
 
     smtp_host,
     smtp_port,
-    smtp_ssl
+    smtp_ssl,
+
+    sort_order
 FROM accounts
 WHERE mail_address = @mail_address;";
 
@@ -332,6 +343,7 @@ WHERE mail_address = @mail_address;";
 			return new AccountDTO
 			{
 				ID = GetInt64(reader, "ID"),
+				SortOrder = GetInt32(reader, "sort_order"),
 
 				BaseAccount = new BaseAccountDTO()
 				{

@@ -872,6 +872,15 @@ namespace Cupper.App
 			AccountOptionsDTO dto,
 			CancellationToken cancellationToken = default)
 			=> _dbWriter.Enqueue(new SaveAccountOptionsCommand(dto, _dbAccountOptions));
+
+		/// <summary>
+		/// アカウントの表示順をまとめて確定する（渡した順に 0 始まりの連番）。存在しない／重複する ID が
+		/// あれば何も変えず <c>false</c>。成功時は <see cref="AccountManager.AccountsReordered"/> が発火する。
+		/// </summary>
+		public Task<bool> ReorderAccountsAsync(
+			IReadOnlyList<long> orderedAccountIds,
+			CancellationToken cancellationToken = default)
+			=> _accountManager.ReorderAccountsAsync(orderedAccountIds, cancellationToken);
 	}
 
 	/// <summary>
