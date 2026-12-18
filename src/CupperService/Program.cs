@@ -25,13 +25,7 @@ namespace CupperService
 			TaskScheduler.UnobservedTaskException += (_, e) => { Report(e.Exception); e.SetObserved(); };
 			try
 			{
-				CupperHome.SetRootFromExecutable(2);
-				if (OperatingSystem.IsWindows() && args is ["--service"])
-				{
-					using var service = new WindowsHost();
-					System.ServiceProcess.ServiceBase.Run(service);
-					return service.ExitCode;
-				}
+				CupperHome.SetUserRoot(2);
 				if (args.Length != 0) return 2;
 				var stop = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 				await using var runtime = new ServiceRuntime();
@@ -49,7 +43,7 @@ namespace CupperService
 		}
 	}
 
-	/// <summary>対話起動と SCM で共用する受信処理と排他ハンドル。</summary>
+	/// <summary>ユーザー権限での受信処理と排他ハンドル。</summary>
 	internal sealed class ServiceRuntime : IAsyncDisposable
 	{
 		private Mutex? _pipeLock, _dbLock;
@@ -65,7 +59,7 @@ namespace CupperService
 			throw new InvalidOperationException("同じパイプまたはメールDBを使用中です。");
 		}
 
-		internal async Task StartAsync(Action? stop)
+		internal async Task StartAsync(Action stop)
 		{
 			CpLog.Init();
 			CpLog.Buffered = false;
@@ -103,11 +97,11 @@ namespace CupperService
 	internal sealed class ServicePipeServer
 	{
 		private readonly CupperFacade _facade;
-		private readonly Action? _onStop;
+		private readonly Action _onStop;
 		private CancellationTokenSource? _cts;
 		private Task? _loop;
 
-		public ServicePipeServer(CupperFacade facade, Action? onStop)
+		public ServicePipeServer(CupperFacade facade, Action onStop)
 		{
 			_facade = facade;
 			_onStop = onStop;
@@ -128,8 +122,6 @@ namespace CupperService
 
 		private NamedPipeServerStream CreatePipe()
 		{
-			if (OperatingSystem.IsWindows() && _onStop == null)
-				return ServicePipeSecurity.CreateServer(CupperPipe.ReceiveServicePipeName, []);
 			return new NamedPipeServerStream(CupperPipe.ReceiveServicePipeName, PipeDirection.InOut,
 				1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
 		}
@@ -207,7 +199,7 @@ namespace CupperService
 
 			// stop は応答を返してからグレースフルに止める
 			if (res.Ok && cmd == "stop")
-				_ = Task.Run(async () => { await Task.Delay(150); _onStop?.Invoke(); });
+				_ = Task.Run(async () => { await Task.Delay(150); _onStop(); });
 		}
 
 		private async Task<PipeResponse> DispatchAsync(string cmd, Dictionary<string, object>? args)
@@ -217,7 +209,6 @@ namespace CupperService
 				case "ping":
 					return PipeResponse.Success(new { pong = true, version = Version, pid = Environment.ProcessId });
 
-				case "stop" when _onStop == null: return PipeResponse.Failure("Windows サービスは SCM から停止してください。");
 				case "stop":
 					return PipeResponse.Success(new { status = "Stopping", pid = Environment.ProcessId });
 

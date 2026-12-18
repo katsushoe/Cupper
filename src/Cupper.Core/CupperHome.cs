@@ -33,6 +33,15 @@ namespace Cupper.Core
 		/// <summary>メールDB / 評判DB の配置先サブフォルダ（<c>$ROOT\DB</c>）。CupperService が単独所有。</summary>
 		public const string Db = "DB";
 
+		/// <summary>受信サーバーと CLI のデータをユーザーごとに分離する。</summary>
+		public static void SetUserRoot(int levelsUp)
+		{
+			SetRootFromExecutable(levelsUp);
+			if (OperatingSystem.IsWindows())
+				_root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+					"Akatsukisoft", "Cupper", "data");
+		}
+
 		private static string? _root;          // SetRootFromExecutable による既定（CUPPER_HOME で上書き可）
 		private static string? _explicitRoot;  // SetRoot による明示指定（最優先。テストの分離を環境変数で壊さない）
 

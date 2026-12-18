@@ -40,9 +40,7 @@ namespace CupperCommand
 
 		private static async Task<int> RunAsync(string[] args)
 		{
-			Cupper.Core.CupperHome.SetRootFromExecutable(1);
-			if (OperatingSystem.IsWindows() && WindowsService.InstalledLayout)
-				Cupper.Core.CupperHome.SetRoot(Path.Combine(AppContext.BaseDirectory, "..", "data"));
+			Cupper.Core.CupperHome.SetUserRoot(1);
 
 			if (args.Length == 0 || args[0] is "-h" or "--help" or "help")
 			{
@@ -68,8 +66,6 @@ namespace CupperCommand
 			if (cmd == "service")
 			{
 				var verb = (args.Length >= 2 ? args[1] : string.Empty).Trim().ToLowerInvariant();
-				if (OperatingSystem.IsWindows() && WindowsService.InstalledLayout)
-					return await WindowsService.ControlAsync(verb);
 
 				switch (verb)
 				{
@@ -77,7 +73,7 @@ namespace CupperCommand
 					case "stop":   return await ServiceSendAsync("stop", "CupperService は起動していません。");
 					case "status": return await ServiceStatusAsync();
 					default:
-						Console.Error.WriteLine("使い方: cupper service start|stop|status|pause|resume|register|unregister");
+						Console.Error.WriteLine("使い方: cupper service start|stop|status");
 						return 1;
 				}
 			}
@@ -373,13 +369,11 @@ namespace CupperCommand
 			pipeName ??= CupperPipe.StormCommandPipeName;
 
 			// CurrentUserOnly: 別ユーザーが同名パイプを立てた場合（なりすまし）に接続を拒否する。
-			var scm = OperatingSystem.IsWindows() && WindowsService.InstalledLayout && pipeName == CupperPipe.ReceiveServicePipe;
 			using var client = new NamedPipeClientStream(
-				".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous | (scm ? PipeOptions.None : PipeOptions.CurrentUserOnly), System.Security.Principal.TokenImpersonationLevel.Identification);
+				".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly, System.Security.Principal.TokenImpersonationLevel.Identification);
 
 			await client.ConnectAsync(connectTimeoutMs);
-			if (OperatingSystem.IsWindows() && scm)
-				ServicePipeSecurity.VerifyServiceOwner(client);
+
 
 			using var writer = new StreamWriter(client, leaveOpen: true) { AutoFlush = true };
 			using var reader = new StreamReader(client, leaveOpen: true);
@@ -408,7 +402,7 @@ namespace CupperCommand
 
 		// ───────── CupperService（OSS バックエンド） ─────────
 
-		/// <summary>CupperService を起動する（稼働中なら何もしない）。別ウィンドウ（ユーザランド）で起動。</summary>
+		/// <summary>CupperService を起動する（稼働中なら何もしない）。非表示で起動。</summary>
 		private static async Task<int> ServiceStartAsync()
 		{
 			if (await IsServiceRunningAsync())
@@ -430,7 +424,9 @@ namespace CupperCommand
 				{
 					FileName = exe,
 					WorkingDirectory = Path.GetDirectoryName(exe) ?? Environment.CurrentDirectory,
-					UseShellExecute = true,   // 別ウィンドウ（ユーザランド・待受表示）で起動
+					// 標準入出力のハンドルを子へ引き継がない（false だと、出力を受け取る側＝スクリプトの
+					// パイプ取得や CI が、常駐する子の終了まで戻らなくなる）。CupperService は WinExe で画面を持たない。
+					UseShellExecute = true,
 				});
 			}
 			catch (Exception ex)
@@ -448,8 +444,8 @@ namespace CupperCommand
 				}
 				await Task.Delay(300);
 			}
-			Console.WriteLine("受信サービスを起動しました（応答待機はタイムアウト）。");
-			return 0;
+			Console.Error.WriteLine("受信サーバーの起動を確認できませんでした。");
+			return 6;
 		}
 
 		/// <summary>受信サービスへコマンドを送り、応答を表示する（未起動はメッセージ）。</summary>
@@ -503,7 +499,7 @@ namespace CupperCommand
 			var sibling = Path.Combine(AppContext.BaseDirectory, exeName);
 			if (File.Exists(sibling)) return sibling;
 
-			var home = Path.Combine(Cupper.Core.CupperHome.Root, "bin", "service", exeName);
+			var home = Path.Combine(AppContext.BaseDirectory, "service", exeName);
 			if (File.Exists(home)) return home;
 
 			var dev = Path.GetFullPath(Path.Combine(
@@ -806,7 +802,6 @@ namespace CupperCommand
 			Console.WriteLine("cupper - Cupper ローカルコマンド CLI");
 			Console.WriteLine();
 			Console.WriteLine("  cupper service start|stop|status （停止はプロセス終了）");
-			Console.WriteLine("  MSI 版: cupper service register|unregister|pause|resume （一時停止は定期受信のみ）");
 			Console.WriteLine("使い方:");
 			Console.WriteLine("  cupper <command> [json-args]");
 			Console.WriteLine();

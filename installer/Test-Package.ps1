@@ -13,14 +13,15 @@ function Read-MsiColumn([string]$Query) {
 $version = Read-MsiColumn "SELECT ``Value`` FROM ``Property`` WHERE ``Property``='ProductVersion'"
 $vendor = Read-MsiColumn "SELECT ``Value`` FROM ``Property`` WHERE ``Property``='Manufacturer'"
 $files = @(Read-MsiColumn 'SELECT `FileName` FROM `File`' | ForEach-Object { ($_ -split '\|')[-1] })
-$hostArgs = Read-MsiColumn "SELECT ``Arguments`` FROM ``ServiceInstall`` WHERE ``Name``='CupperService'"
-$events = Read-MsiColumn "SELECT ``Event`` FROM ``ServiceControl`` WHERE ``Name``='CupperService'"
-if ($hostArgs -ne '--service' -or [int]$events -ne 163) { throw "Service tables: $hostArgs $events" }
+$tables = @(Read-MsiColumn 'SELECT `Name` FROM `_Tables`')
+if ($tables -contains 'ServiceInstall' -or $tables -contains 'ServiceControl') { throw 'Unexpected Windows service' }
+if (Read-MsiColumn "SELECT ``Value`` FROM ``Property`` WHERE ``Property``='ALLUSERS'") { throw 'Unexpected machine scope' }
+if (!(Read-MsiColumn 'SELECT `Target` FROM `Shortcut`' | Where-Object { $_ -like '*CupperTray.exe' })) { throw 'No tray shortcut' }
 if ($vendor -ne 'Akatsukisoft' -or !$version -or $db.SummaryInformation(0).Property(7) -notlike 'x64*') { throw 'Package metadata' }
-foreach ($name in 'CupperService.exe','cupper.exe','e_sqlite3.dll','System.ServiceProcess.ServiceController.dll') {
+foreach ($name in 'CupperService.exe','cupper.exe','e_sqlite3.dll','CupperTray.exe') {
     if ($files -notcontains $name) { throw "Missing $name" }
 }
 if ($files -match '\.(db|dat|dpapi|log|pdb|ini|config)$|^appsettings') { throw 'Unexpected payload' }
 if (!(Read-MsiColumn 'SELECT `UpgradeCode` FROM `Upgrade`')) { throw 'Missing major upgrade rules' }
 if ((Get-FileHash $path).Hash -ne ((Get-Content "$path.sha256") -split ' ')[0]) { throw 'SHA256 mismatch' }
-Write-Output "OK x64 $vendor $version files=$($files.Count) service=$hostArgs events=$events"
+Write-Output "OK x64 $vendor $version files=$($files.Count) per-user tray"

@@ -1,7 +1,8 @@
 # PACKAGES.md Version
-2026.12.17
+2026.12.18
 
 # 変更履歴
+- 2026.12.18 — Windows サービス制御の依存を削除し、CupperTray に Windows Forms を使用。
 - 2026.12.17 — CupperService と CupperCommand に Windows サービス制御用の `System.ServiceProcess.ServiceController` 8.0.1 を追加（推移的依存は `System.Diagnostics.EventLog`）。
 - 2026.07.05 — `SkiaSharp`（＋ネイティブアセット）を削除（`Cupper.Http` は画像/アイコンをファイル直送化）。`CupperControl` を Pro リポジトリへ移管し記述を除去。
 - 2026.06.11
@@ -18,8 +19,9 @@
 | `Cupper.Http` | net8.0 | あり | `PackageReference` |
 | `Cupper.Mail` | net8.0 | あり | `PackageReference` |
 | `Cupper.App` | net8.0 | なし | `ProjectReference` のみ |
-| `CupperCommand`（`cupper`） | net8.0 | あり | `PackageReference` |
-| `CupperService`（OSS バックエンド常駐） | net8.0 | あり | `PackageReference` |
+| `CupperTray` | net8.0-windows | なし | Windows Forms / `ProjectReference` |
+| `CupperCommand`（`cupper`） | net8.0 | なし | `ProjectReference` のみ |
+| `CupperService`（OSS バックエンド常駐） | net8.0 | なし | `ProjectReference` のみ |
 
 - パッケージ version は各 `.csproj` の `PackageReference` で直接固定する（**中央管理 `Directory.Packages.props` は不使用**）。
 - 非公開/商用版（別リポジトリ `CupperAgent` / `CupperStorm`）は本書の対象外。それらは OSS を**相対 `ProjectReference`** で参照する（依存 package は各リポジトリ側で管理）。

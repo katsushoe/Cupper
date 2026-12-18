@@ -35,7 +35,7 @@
 
 ## プロセス / 単一起動
 - CupperService は名前付き Mutex で多重起動防止（DB 単一所有・単一ライタの前提を守る）、バックエンドサーバはポート単位 Mutex。
-- Windows サービス版（LocalSystem）のコマンドパイプは **DACL を SYSTEM／Administrators のみ**に限定する（他ユーザー・Everyone は不可）。CLI は接続後に**パイプの所有者が SYSTEM であること**を確認し、同名パイプの先取り（なりすまし）を拒否する。対話起動の CupperService は従来どおり `CurrentUserOnly`。
+- 2.x はログオンユーザーの権限で動作する。受信サーバー、CLI、トレイはユーザー SID 別のパイプと CurrentUserOnly を使う。旧版の SYSTEM 用データ領域の権限は変更しない。
 - 多重起動の排他 Mutex は `Global\`（全セッション共通）。サービスと対話セッションの CupperService が同一 DB を二重に開かない。
 - サービス登録/解除・起動停止は**管理者実行前提**（`sc` 直接実行・権限不足は案内）。運用 GUI（別リポジトリの CupperControl）は非管理者ではサービス操作を無効化する。
 

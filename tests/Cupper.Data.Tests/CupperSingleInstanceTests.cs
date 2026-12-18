@@ -122,8 +122,9 @@ namespace Cupper.Data.Tests
 			// 本件の再現条件そのもの。パイプ名は別でも DB が同じなら排他されること。
 			var dbPath = Path.Combine(Path.GetTempPath(), "cupper-tests", Guid.NewGuid().ToString("N"), "mail.db");
 
-			var pipeA = CupperSingleInstance.ForPipe("cupper.service.cmd");
-			var pipeB = CupperSingleInstance.ForPipe("cupper.service.cmd.smoke1");
+			var testPipe = "cupper.service.cmd.test." + Guid.NewGuid().ToString("N");
+			var pipeA = CupperSingleInstance.ForPipe(testPipe);
+			var pipeB = CupperSingleInstance.ForPipe(testPipe + ".smoke1");
 			var dbName = CupperSingleInstance.ForMailDb(dbPath);
 
 			using var pipeMutexA = new Mutex(initiallyOwned: true, pipeA, out bool pipeACreated);

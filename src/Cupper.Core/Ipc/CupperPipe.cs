@@ -27,7 +27,15 @@ namespace Cupper.Core.Ipc
 		public static string StormCommandPipeName => WithSuffix(StormCommandPipe);
 
 		/// <summary>CupperService コマンドパイプの解決名（<see cref="PipeSuffixEnvVar"/> を反映）。</summary>
-		public static string ReceiveServicePipeName => WithSuffix(ReceiveServicePipe);
+		public static string ReceiveServicePipeName => WithSuffix(UserPipe());
+
+		private static string UserPipe()
+		{
+			if (!OperatingSystem.IsWindows()) return ReceiveServicePipe;
+			using var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
+			var sid = identity.User ?? throw new UnauthorizedAccessException("ユーザーを識別できません。");
+			return $"{ReceiveServicePipe}.{sid.Value}";
+		}
 
 		/// <summary>基本名に環境変数のサフィックスを付与する（未設定・空白なら基本名のまま）。</summary>
 		private static string WithSuffix(string baseName)

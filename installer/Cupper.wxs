@@ -1,31 +1,32 @@
 ﻿<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
-  <Package Name="CupperService" Manufacturer="Akatsukisoft" Version="$(Version)"
-           UpgradeCode="DE7F4BF5-A49C-410F-9C1A-085A94ED470E" Scope="perMachine" InstallerVersion="500">
-    <MajorUpgrade Schedule="afterInstallInitialize" DowngradeErrorMessage="A newer version of CupperService is installed." />
+  <Package Name="Cupper" Manufacturer="Akatsukisoft" Version="$(Version)"
+           UpgradeCode="5BF888AA-787A-4900-A1BA-F84B8911DE37" Scope="perUser" InstallerVersion="500">
+    <MajorUpgrade Schedule="afterInstallInitialize" DowngradeErrorMessage="A newer version of Cupper is installed." />
     <MediaTemplate EmbedCab="yes" />
-    <StandardDirectory Id="ProgramFiles64Folder">
-      <Directory Id="Vendor" Name="Akatsukisoft">
-        <Directory Id="INSTALLFOLDER" Name="Cupper">
-          <Directory Id="Bin" Name="bin">
-            <Directory Id="Backend" Name="service" />
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="Programs" Name="Programs">
+        <Directory Id="Vendor" Name="Akatsukisoft">
+          <Directory Id="INSTALLFOLDER" Name="Cupper">
+            <Directory Id="Bin" Name="bin">
+              <Directory Id="Backend" Name="service" />
+              <Directory Id="Tray" Name="tray" />
+            </Directory>
           </Directory>
         </Directory>
       </Directory>
     </StandardDirectory>
-    <Feature Id="Main" Title="CupperService" Level="1">
+    <StandardDirectory Id="ProgramMenuFolder"/>
+    <Feature Id="Main" Title="Cupper" Level="1">
       <ComponentGroupRef Id="Payload"/>
     </Feature>
     <ComponentGroup Id="Payload">
       <Files Directory="Bin" Include="$(Stage)\cli\**" />
-      <Files Directory="Backend" Include="$(Stage)\service\**">
-        <Exclude Files="$(Stage)\service\CupperService.exe" />
-      </Files>
-      <Component Id="Host" Directory="Backend" Guid="44CA40C3-A043-46A3-9F55-1145EE67894B">
-        <File Id="HostExe" Source="$(Stage)\service\CupperService.exe" KeyPath="yes" />
-        <ServiceInstall Id="InstallHost" Name="CupperService" DisplayName="CupperService"
-                        Type="ownProcess" Start="auto" ErrorControl="normal" Vital="yes"
-                        Arguments="--service" Account="LocalSystem" />
-        <ServiceControl Id="ControlHost" Name="CupperService" Start="install" Stop="both" Remove="uninstall" Wait="yes"/>
+      <Files Directory="Backend" Include="$(Stage)\service\**" />
+      <Files Directory="Tray" Include="$(Stage)\tray\**" />
+      <Component Id="TrayShortcut" Directory="ProgramMenuFolder" Guid="0C723076-E5B2-4D2A-8988-8FBBEE9696D4">
+        <Shortcut Id="OpenTray" Name="Cupper" Target="[Tray]CupperTray.exe" WorkingDirectory="Tray"/>
+        <RegistryValue Root="HKCU" Key="Software\Akatsukisoft\Cupper" Name="Installed" Type="integer" Value="1" KeyPath="yes"/>
+
       </Component>
     </ComponentGroup>
   </Package>

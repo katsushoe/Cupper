@@ -29,7 +29,7 @@ AI が自己検証する際の正コマンドと、`cupper` CLI / 運用コマ�
 | `cupper status` | 稼働状態の確認 |
 | `cupper kill` | 強制停止 |
 
-- 開発環境ではサービスを使わず CLI 起動が基本。ユーザー環境のサービス運用時は管理者で `Start-Service` / `Stop-Service`（サービス名は配布側に依存）。
+- Windows では CLI とトレイのどちらからも同じユーザーの受信サーバーを操作できる。
 - 接続先ポートは `storm_proc.dat` から自動取得（`cupper --port <n>` で上書き可）。詳細は `CONFIG.md`。
 
 # cupper CLI 全機能リファレンス（仕様）
@@ -62,24 +62,14 @@ AI が自己検証する際の正コマンドと、`cupper` CLI / 運用コマ�
 ## service（CupperService＝OSS バックエンド制御）（✅ 実装済）
 | コマンド | 役割 |
 | :--- | :--- |
-| `cupper service start` | CupperService を起動（**別ウィンドウ＝ユーザランド**。サービス登録時はサービス起動）。データコマンドの実行基盤＋バックグラウンド定期受信を開始 |
+| `cupper service start` | CupperService を起動（一般ユーザー権限、非表示）。データコマンドの実行基盤＋バックグラウンド定期受信を開始 |
 | `cupper service stop` | CupperService を停止（名前付きパイプ `cupper.service.cmd` 経由） |
 | `cupper service status` | CupperService の状況（バックグラウンド受信のアカウント別進捗＋エラー） |
 
-### Windows サービス（MSI 版）
-MSI 版（`%ProgramFiles%\Akatsukisoft\Cupper\bin` に配置・既定パイプ名）では、`cupper service` は Windows サービス `CupperService`（LocalSystem・自動起動）をサービス制御マネージャ（SCM）経由で操作する。上記の別ウィンドウ起動／パイプ停止は使わない。
+### Windows のトレイ版（2.0.0.0）
 
-| コマンド | 役割 |
-| :--- | :--- |
-| `cupper service start` / `stop` | サービスの起動／停止（SCM） |
-| `cupper service pause` / `resume` | 定期受信のみ一時停止／再開（コマンド待受は継続） |
-| `cupper service status` | サービスの状態（Running／Stopped／Paused 等） |
-| `cupper service register` / `unregister` | サービスの登録／解除（解除は停止後。MSI が登録するため通常は不要） |
-
-- **管理者（昇格）で実行すること。** サービスのコマンドパイプは SYSTEM／Administrators のみ接続でき、`register`／`unregister`／`start`／`stop` も管理者権限が必要。昇格していないユーザーの CLI は接続できない。
-- CLI は接続先パイプの所有者が SYSTEM であることを確認してから通信する（同名パイプのなりすまし対策）。
-- 通常の `cupper service stop`（パイプ経由の停止）はサービス版では受け付けず、SCM から停止する。
-
+スタートメニューの「Cupper」でトレイと受信サーバーを一般ユーザーとして起動する。通知領域のアイコンを右クリックし、「状態を更新」「起動」「停止」「再起動」を選ぶ。「トレイのみ終了」では受信が続く。両方を終了する場合は「停止」で停止中になってから「トレイのみ終了」を選ぶ。
+「サインイン時にトレイと受信サーバーを起動」は任意。現在のユーザーの Run キーに登録する。旧版のサービス登録・解除・一時停止・再開コマンドは廃止した。
 ## account（アカウント管理） ⬜
 | コマンド | 役割 |
 | :--- | :--- |
@@ -264,12 +254,12 @@ dotnet publish src\CupperService\CupperService.csproj -c Release -o "$Root\bin\s
 ```
 - **コミット≠デプロイ**。稼働反映には再発行が必要。
 
-## MSI パッケージ（Windows サービス配布）
+## MSI パッケージ（Windows トレイ版）
 ```powershell
-# WiX Toolset（wix コマンド）が必要。出力: installer\bin\CupperService-<版>-x64.msi と .sha256
+# WiX Toolset（wix コマンド）が必要。出力: installer\bin\Cupper-<版>-x64.msi と .sha256
 .\installer\Build.ps1
-# MSI の内容検証（版・提供元・同梱ファイル・サービス定義・アップグレード規則・SHA256）
-.\installer\Test-Package.ps1 -Path .\installer\bin\CupperService-<版>-x64.msi
+# MSI の内容検証（版・提供元・同梱ファイル・トレイのショートカット・アップグレード規則・SHA256）
+.\installer\Test-Package.ps1 -Path .\installer\bin\Cupper-<版>-x64.msi
 ```
-- MSI は `%ProgramFiles%\Akatsukisoft\Cupper` に `bin`（cupper）と `bin\service`（CupperService）を配置し、サービス `CupperService` を登録・起動する。
-- 実機でのインストール・SCM 起動の確認は管理者環境が必要（未実施。TODO の G5-V1 と併せて確認する）。
+- x64 .NET 8 Desktop Runtime が必要。ユーザー別 MSI は %LOCALAPPDATA%\Programs\Akatsukisoft\Cupper に配置し、スタートメニューに Cupper を追加する。
+- 1.x とは別製品としてインストールする。旧 Windows サービスやデータは自動移行しない。同一アカウントを新旧両方で受信しないこと。
