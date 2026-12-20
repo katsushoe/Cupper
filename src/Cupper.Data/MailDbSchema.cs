@@ -253,6 +253,11 @@ namespace Cupper.Data
 			// 既存の base64 添付を BLOB（テキスト系のみ deflate）へ移行（容量削減。冪等）。
 			MigrateAttachmentCompression(conn);
 
+			// 旧形式の IMAP UID を新形式へ変換し、二重保存された行を統合する（冪等）。
+			// account_type 列が無い最初期の DB には IMAP の行が存在し得ないため対象外。
+			if (ColumnExists(conn, "mails", "account_type"))
+				ImapUidMigration.Run(conn);
+
 			// 同期準備スキーマ（共有テーブルの updated_at / sync_uid / touch トリガ）を圧縮移行より後に追加する。
 			// ノード間同期（LWW）用。共有スキーマの正本は本 OSS。Pro CupperMailDB.MigrateSyncReadySchema と
 			// 定義一致（contacts は Pro 単独テーブルのため OSS からは除外）。冪等。
