@@ -1,7 +1,8 @@
 ﻿<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <Package Name="Cupper" Manufacturer="Akatsukisoft" Version="$(Version)"
            UpgradeCode="5BF888AA-787A-4900-A1BA-F84B8911DE37" Scope="perUser" InstallerVersion="500">
-    <MajorUpgrade Schedule="afterInstallInitialize" DowngradeErrorMessage="A newer version of Cupper is installed." />
+    <!-- MSI compares only the first three version fields, so a.b.c.d -> a.b.c.d+1 needs same-version upgrades. -->
+    <MajorUpgrade Schedule="afterInstallInitialize" AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer version of Cupper is installed." />
     <MediaTemplate EmbedCab="yes" />
     <StandardDirectory Id="LocalAppDataFolder">
       <Directory Id="Programs" Name="Programs">
@@ -19,6 +20,12 @@
     <Feature Id="Main" Title="Cupper" Level="1">
       <ComponentGroupRef Id="Payload"/>
     </Feature>
+    <!-- The tray writes this value at run time. Remove it on a real uninstall, but keep the user's choice across upgrades. -->
+    <CustomAction Id="RemoveAutoStart" Directory="System64Folder" Execute="commit" Impersonate="yes" Return="ignore"
+                  ExeCommand="&quot;[System64Folder]reg.exe&quot; delete &quot;HKCU\Software\Microsoft\Windows\CurrentVersion\Run&quot; /v CupperTray /f" />
+    <InstallExecuteSequence>
+      <Custom Action="RemoveAutoStart" Before="InstallFinalize" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+    </InstallExecuteSequence>
     <ComponentGroup Id="Payload">
       <Files Directory="Bin" Include="$(Stage)\cli\**" />
       <Files Directory="Backend" Include="$(Stage)\service\**" />
