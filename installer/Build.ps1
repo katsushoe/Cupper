@@ -10,8 +10,10 @@ foreach ($project in 'CupperService','CupperCommand','CupperTray') {
 }
 $version = (Get-Item "$stage\service\CupperService.exe").VersionInfo.FileVersion
 if ((Get-Item "$stage\cli\cupper.exe").VersionInfo.FileVersion -ne $version) { throw 'Version mismatch' }
+dotnet build "$PSScriptRoot\Actions\CupperActions.csproj" -c Release -o "$stage\actions" --disable-build-servers
+if ($LASTEXITCODE) { throw 'custom action build failed' }
 $msi = Join-Path $out "Cupper-$version-x64.msi"
-wix build "$PSScriptRoot\Cupper.wxs" -arch x64 -d "Stage=$stage" -d "Version=$version" -intermediateFolder "$stage\obj" -o $msi
+wix build "$PSScriptRoot\Cupper.wxs" -arch x64 -d "Stage=$stage" -d "Version=$version" -d "Actions=$stage\actions\CupperActions.CA.dll" -intermediateFolder "$stage\obj" -o $msi
 if ($LASTEXITCODE) { throw 'WiX build failed' }
 $hash = (Get-FileHash -LiteralPath $msi -Algorithm SHA256).Hash
 Set-Content -LiteralPath "$msi.sha256" -Value "$hash  $(Split-Path $msi -Leaf)" -Encoding Ascii

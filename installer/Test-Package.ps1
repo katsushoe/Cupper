@@ -25,5 +25,8 @@ if ($files -match '\.(db|dat|dpapi|log|pdb|ini|config)$|^appsettings') { throw '
 if (!(Read-MsiColumn 'SELECT `UpgradeCode` FROM `Upgrade`')) { throw 'Missing major upgrade rules' }
 # The condition keeps the user's auto-start choice across upgrades.
 if (!(Read-MsiColumn "SELECT ``Condition`` FROM ``InstallExecuteSequence`` WHERE ``Action``='RemoveAutoStart'" | Where-Object { $_ -eq 'REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE' })) { throw 'Missing auto-start cleanup' }
+foreach ($name in 'StopCupper','RestartCupper') {
+    if (!(Read-MsiColumn "SELECT ``Sequence`` FROM ``InstallExecuteSequence`` WHERE ``Action``='$name'")) { throw "Missing $name" }
+}
 if ((Get-FileHash $path).Hash -ne ((Get-Content "$path.sha256") -split ' ')[0]) { throw 'SHA256 mismatch' }
 Write-Output "OK x64 $vendor $version files=$($files.Count) per-user tray"

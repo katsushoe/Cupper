@@ -1,7 +1,8 @@
 # PACKAGES.md Version
-2026.12.18
+2026.12.21
 
 # 変更履歴
+- 2026.12.21 — MSI の終了処理用に `WixToolset.Dtf.CustomAction` 5.0.2 を追加（`installer/Actions`）。
 - 2026.12.18 — Windows サービス制御の依存を削除し、CupperTray に Windows Forms を使用。
 - 2026.12.17 — CupperService と CupperCommand に Windows サービス制御用の `System.ServiceProcess.ServiceController` 8.0.1 を追加（推移的依存は `System.Diagnostics.EventLog`）。
 - 2026.07.05 — `SkiaSharp`（＋ネイティブアセット）を削除（`Cupper.Http` は画像/アイコンをファイル直送化）。`CupperControl` を Pro リポジトリへ移管し記述を除去。
@@ -20,6 +21,7 @@
 | `Cupper.Mail` | net8.0 | あり | `PackageReference` |
 | `Cupper.App` | net8.0 | なし | `ProjectReference` のみ |
 | `CupperTray` | net8.0-windows | なし | Windows Forms / `ProjectReference` |
+| `CupperActions`（`installer/Actions`・MSI のカスタム処理） | net472 | あり | `PackageReference` |
 | `CupperCommand`（`cupper`） | net8.0 | なし | `ProjectReference` のみ |
 | `CupperService`（OSS バックエンド常駐） | net8.0 | なし | `ProjectReference` のみ |
 
@@ -37,6 +39,7 @@
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `System.Security.Cryptography.ProtectedData` | 8.0.0 | nuget.org | `key.dat` を DPAPI(LocalMachine) で保護（Windows。`Cupper.Core` のキーストア/暗号ユーティリティ） | .NET メジャーに追従（8.x 固定。.NET 9/10 移行時に合わせる） | `Cupper.Core` |
 | `Microsoft.Data.Sqlite` | 10.0.8 | nuget.org | SQLite への手書き SQL アクセス（`Cupper.Data` の接続/トランザクション、`Cupper.Mail` の DB サービス） | .NET ランタイムに合わせメジャー追従。**`Cupper.Data` と `Cupper.Mail` で同一 version に揃える** | `Cupper.Data`, `Cupper.Mail` |
+| `WixToolset.Dtf.CustomAction` | 5.0.2 | nuget.org | MSI の更新・削除時に、導入先から起動したトレイと受信サーバーを終了させる処理。.NET ランタイムが無くても動くよう .NET Framework 4.7.2 を使用 | WiX の更新時に合わせて確認 | `CupperActions` |
 | `MailKit` | 4.16.0 | nuget.org | POP3 / IMAP / SMTP のメール送受信（`Cupper.Mail` のプロトコル/サービス） | セキュリティ修正を優先追従。`MimeKit` と version を整合させる | `Cupper.Mail` |
 
 # 推移的依存パッケージ

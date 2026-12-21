@@ -23,7 +23,14 @@
     <!-- The tray writes this value at run time. Remove it on a real uninstall, but keep the user's choice across upgrades. -->
     <CustomAction Id="RemoveAutoStart" Directory="System64Folder" Execute="commit" Impersonate="yes" Return="ignore"
                   ExeCommand="&quot;[System64Folder]reg.exe&quot; delete &quot;HKCU\Software\Microsoft\Windows\CurrentVersion\Run&quot; /v CupperTray /f" />
+    <!-- Stop what runs from INSTALLFOLDER before files are replaced; bring it back after an upgrade if the receiver was running. -->
+    <Property Id="CUPPER_PIPE_SUFFIX" Secure="yes" />
+    <Binary Id="Actions" SourceFile="$(Actions)" />
+    <CustomAction Id="StopCupper" BinaryRef="Actions" DllEntry="StopCupper" Execute="immediate" Return="ignore" />
+    <CustomAction Id="RestartCupper" Directory="Tray" ExeCommand="&quot;[Tray]CupperTray.exe&quot;" Execute="immediate" Return="asyncNoWait" />
     <InstallExecuteSequence>
+      <Custom Action="StopCupper" Before="InstallValidate" Condition="(Installed OR WIX_UPGRADE_DETECTED) AND NOT UPGRADINGPRODUCTCODE" />
+      <Custom Action="RestartCupper" After="InstallFinalize" Condition="CUPPER_RESTART AND NOT REMOVE=&quot;ALL&quot;" />
       <Custom Action="RemoveAutoStart" Before="InstallFinalize" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
     </InstallExecuteSequence>
     <ComponentGroup Id="Payload">
