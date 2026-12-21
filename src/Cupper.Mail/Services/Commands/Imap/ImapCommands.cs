@@ -399,70 +399,31 @@ namespace Cupper.Mail.Services.Commands.Imap
 			using var linked = CancellationTokenSource.CreateLinkedTokenSource(_callerCt, stopToken);
 			var ct = linked.Token;
 
-			int deleted = 0;
-			IMailFolder? inbox = null;
+			var progress = new RetentionProgress();
 			try
 			{
 				CpLog.Debug($"[IMAP4]保存期限処理開始(acct={_owner.AccountId})");
-				// \Deleted / EXPUNGE には ReadWrite が必要（通常コマンドは ReadOnly で開いている）。
-				inbox = await _owner.EnsureInboxAsync(FolderAccess.ReadWrite, ct).ConfigureAwait(false);
 
-				var uids = await inbox.SearchAsync(SearchQuery.All, ct).ConfigureAwait(false);
-				uint uidValidity = inbox.UidValidity;
-
-				// 削除前保存が成功したものだけを削除対象に積む（保存失敗メールをサーバから消さない）。
-				var toDelete = new List<UniqueId>();
-				foreach (var uid in uids)
+				for (bool first = true; ; first = false)
 				{
-					ct.ThrowIfCancellationRequested();
+					var end = await RunPassAsync(client, progress, first, stopToken, ct).ConfigureAwait(false);
+					if (end == PassEnd.Done) break;
+					if (end == PassEnd.Restart) continue;
 
-					// クリック本文取得などの高優先を割り込ませる
-					await _owner.DrainHighAsync(stopToken).ConfigureAwait(false);
-
-					var uidStr = ImapUid.Format("INBOX", uidValidity, uid);
-					if (!_shouldDelete(uidStr)) continue;
-
-					try
+					if (end == PassEnd.GiveUp)
 					{
-						// 削除前に本文・添付をフル取得してローカル保存（消失防止）。
-						// 生ストリームで取得し、パースと同一バイト列から origin_hash（同期用）を計算する。
-						using var raw = await inbox.GetStreamAsync(uid, ct).ConfigureAwait(false);
-						var (message, originHash) = await RawMessageLoader.LoadWithHashAsync(raw, ct).ConfigureAwait(false);
-						var full = await ImapProtocol.BuildFullEmailAsync(message, _owner.AccountId, uidStr, originHash).ConfigureAwait(false);
-						await _saveBeforeDelete(full).ConfigureAwait(false);
-
-						toDelete.Add(uid);
+						CpLog.Warn($"[IMAP4]保存期限削除を中断(acct={_owner.AccountId}): 切断が続いたため、残りは次回の受信で処理します。削除済み {progress.Deleted} 件");
+						return progress.Deleted;
 					}
-					catch (OperationCanceledException) { throw; }
-					catch (Exception ex)
-					{
-						CpLog.Err($"[IMAP4]保存期限削除の事前保存に失敗(acct={_owner.AccountId}, uid={uidStr}): {ex.Message}", ex);
-					}
+					CpLog.Warn($"[IMAP4]保存期限削除の途中で切断されたため、再接続して続けます(acct={_owner.AccountId}): 削除済み {progress.Deleted} 件");
+					await Task.Delay(_owner.RetentionReconnectDelay * Math.Max(1, progress.CutsWithoutProgress), ct).ConfigureAwait(false);
 				}
 
-				if (toDelete.Count > 0)
-				{
-					await inbox.AddFlagsAsync(toDelete, MessageFlags.Deleted, silent: true, ct).ConfigureAwait(false);
-					try
-					{
-						// UIDPLUS（UID EXPUNGE）: 自分が \Deleted を立てた対象だけを確定する。
-						await inbox.ExpungeAsync(toDelete, ct).ConfigureAwait(false);
-					}
-					catch (NotSupportedException)
-					{
-						// UIDPLUS 非対応サーバはフォルダ全体の EXPUNGE へフォールバック。
-						// 他クライアントが立てた \Deleted も確定されることをログに残す。
-						CpLog.Warn($"[IMAP4]UIDPLUS 非対応のためフォルダ全体を EXPUNGE します（他クライアントの \\Deleted も確定されます）(acct={_owner.AccountId})");
-						await inbox.ExpungeAsync(ct).ConfigureAwait(false);
-					}
-					deleted = toDelete.Count;
-				}
-
-				CpLog.Debug($"[IMAP4]保存期限削除(acct={_owner.AccountId}): {deleted} 件をサーバから削除しました。");
+				CpLog.Debug($"[IMAP4]保存期限削除(acct={_owner.AccountId}): {progress.Deleted} 件をサーバから削除しました。");
 			}
 			catch (OperationCanceledException)
 			{
-				CpLog.Debug($"[IMAP4]保存期限処理を中断(acct={_owner.AccountId}): 削除済み {deleted} 件");
+				CpLog.Debug($"[IMAP4]保存期限処理を中断(acct={_owner.AccountId}): 削除済み {progress.Deleted} 件");
 			}
 			catch (Exception ex)
 			{
@@ -471,13 +432,126 @@ namespace Cupper.Mail.Services.Commands.Imap
 			finally
 			{
 				// 通常運転（受信・本文取得）は読み取り専用が原則のため、ReadOnly へ戻す（ベストエフォート）。
+				var inbox = client.IsConnected && client.IsAuthenticated ? client.Inbox : null;
 				if (inbox != null && inbox.IsOpen && inbox.Access == FolderAccess.ReadWrite)
 				{
 					try { await inbox.OpenAsync(FolderAccess.ReadOnly, stopToken).ConfigureAwait(false); }
 					catch (Exception ex) { CpLog.Warn($"[IMAP4]INBOX の ReadOnly 再オープンに失敗(acct={_owner.AccountId}): {ex.Message}"); }
 				}
 			}
-			return deleted;
+			return progress.Deleted;
+		}
+
+		private enum PassEnd { Done, Restart, Reconnect, GiveUp }
+
+		private bool _warnedNoUidPlus;
+
+		/// <summary>INBOX を開いて対象を一覧し、「本文保存→\Deleted→EXPUNGE」を一定件数ごとに行う。</summary>
+		private async Task<PassEnd> RunPassAsync(ImapClient client, RetentionProgress progress, bool first, CancellationToken stopToken, CancellationToken ct)
+		{
+			IMailFolder inbox;
+			try
+			{
+				// \Deleted / EXPUNGE には ReadWrite が必要（通常コマンドは ReadOnly で開いている）。
+				inbox = await _owner.EnsureInboxAsync(FolderAccess.ReadWrite, ct).ConfigureAwait(false);
+			}
+			// 最初の接続の失敗と認証の拒否は再試行しない（次回の受信に任せる）。
+			catch (Exception ex) when (!first && ex is not OperationCanceledException && ex is not MailKit.Security.AuthenticationException)
+			{
+				CpLog.Warn($"[IMAP4]保存期限削除の再接続に失敗(acct={_owner.AccountId}): {ex.Message}");
+				return progress.RegisterCut(null) ? PassEnd.Reconnect : PassEnd.GiveUp;
+			}
+
+			string? current = null;
+			try
+			{
+				var uids = await inbox.SearchAsync(SearchQuery.All, ct).ConfigureAwait(false);
+				uint uidValidity = inbox.UidValidity;
+
+				// 前の切断で削除が確定しなかった分（保存済み）を先に確定し、その後で残りを処理する。
+				var pending = new List<(UniqueId Uid, string Key)>();
+				var rest = new List<(UniqueId Uid, string Key)>();
+				foreach (var uid in uids)
+				{
+					var key = ImapUid.Format("INBOX", uidValidity, uid);
+					if (!_shouldDelete(key) || progress.IsFinished(key)) continue;
+					(progress.IsSaved(key) ? pending : rest).Add((uid, key));
+				}
+				if (pending.Count > 0)
+					await DeleteAsync(inbox, pending, progress, ct).ConfigureAwait(false);
+
+				// 削除前保存が成功したものだけを削除対象に積む（保存失敗メールをサーバから消さない）。
+				var batch = new List<(UniqueId Uid, string Key)>();
+				foreach (var item in rest)
+				{
+					ct.ThrowIfCancellationRequested();
+
+					// クリック本文取得などの高優先を割り込ませる
+					await _owner.DrainHighAsync(stopToken).ConfigureAwait(false);
+
+					// 割り込みが接続し直した・別フォルダを開いた場合は、INBOX を開き直して一覧から取り直す。
+					if (!client.IsConnected || !inbox.IsOpen || inbox.Access != FolderAccess.ReadWrite || !ReferenceEquals(client.Inbox, inbox))
+						return PassEnd.Restart;
+
+					current = item.Key;
+					try
+					{
+						// 削除前に本文・添付をフル取得してローカル保存（消失防止）。
+						// 生ストリームで取得し、パースと同一バイト列から origin_hash（同期用）を計算する。
+						using var raw = await inbox.GetStreamAsync(item.Uid, ct).ConfigureAwait(false);
+						var (message, originHash) = await RawMessageLoader.LoadWithHashAsync(raw, ct).ConfigureAwait(false);
+						var full = await ImapProtocol.BuildFullEmailAsync(message, _owner.AccountId, item.Key, originHash).ConfigureAwait(false);
+						await _saveBeforeDelete(full).ConfigureAwait(false);
+
+						progress.MarkSaved(item.Key);
+						batch.Add(item);
+					}
+					catch (Exception ex) when (client.IsConnected && ex is not OperationCanceledException)
+					{
+						// このメールだけの失敗。サーバには残し、次のメールへ進む。
+						CpLog.Err($"[IMAP4]保存期限削除の事前保存に失敗(acct={_owner.AccountId}, uid={item.Key}): {ex.Message}", ex);
+						progress.Skip(item.Key);
+					}
+					current = null;
+
+					if (batch.Count >= RetentionProgress.BatchSize)
+					{
+						await DeleteAsync(inbox, batch, progress, ct).ConfigureAwait(false);
+						batch.Clear();
+					}
+				}
+				if (batch.Count > 0)
+					await DeleteAsync(inbox, batch, progress, ct).ConfigureAwait(false);
+				return PassEnd.Done;
+			}
+			catch (Exception ex) when (!client.IsConnected && ex is not OperationCanceledException)
+			{
+				CpLog.Warn($"[IMAP4]保存期限削除中に切断(acct={_owner.AccountId}, uid={current ?? "-"}): {ex.Message}");
+				return progress.RegisterCut(current) ? PassEnd.Reconnect : PassEnd.GiveUp;
+			}
+		}
+
+		private async Task DeleteAsync(IMailFolder inbox, List<(UniqueId Uid, string Key)> items, RetentionProgress progress, CancellationToken ct)
+		{
+			var uids = items.ConvertAll(x => x.Uid);
+			await inbox.AddFlagsAsync(uids, MessageFlags.Deleted, silent: true, ct).ConfigureAwait(false);
+			try
+			{
+				// UIDPLUS（UID EXPUNGE）: 自分が \Deleted を立てた対象だけを確定する。
+				await inbox.ExpungeAsync(uids, ct).ConfigureAwait(false);
+			}
+			catch (NotSupportedException)
+			{
+				// UIDPLUS 非対応サーバはフォルダ全体の EXPUNGE へフォールバック。
+				// 他クライアントが立てた \Deleted も確定されることをログに残す。
+				if (!_warnedNoUidPlus)
+				{
+					_warnedNoUidPlus = true;
+					CpLog.Warn($"[IMAP4]UIDPLUS 非対応のためフォルダ全体を EXPUNGE します（他クライアントの \\Deleted も確定されます）(acct={_owner.AccountId})");
+				}
+				await inbox.ExpungeAsync(ct).ConfigureAwait(false);
+			}
+			progress.MarkDeleted(items.ConvertAll(x => x.Key));
 		}
 	}
 

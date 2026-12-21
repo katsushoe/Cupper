@@ -249,47 +249,149 @@ namespace Cupper.Mail.Services.Commands.Pop3
 			using var linked = CancellationTokenSource.CreateLinkedTokenSource(_callerCt, stopToken);
 			var ct = linked.Token;
 
-			int deleted = 0;
+			var progress = new RetentionProgress();
 			try
 			{
 				CpLog.Debug($"[POP3]保存期限処理開始(acct={_owner.AccountId})");
-				// 1操作単位＝接続→DELE→QUIT で完結（DELE は QUIT で確定する）。
-				await using var session = await _owner.BeginSessionAsync(ct).ConfigureAwait(false);
 
-				var uids = await client.GetMessageUidsAsync(ct).ConfigureAwait(false);
-				for (int i = 0; i < uids.Count; i++)
+				for (bool first = true; ; first = false)
 				{
-					await _owner.DrainHighAsync(stopToken).ConfigureAwait(false);
+					var end = await RunSessionAsync(client, progress, first, stopToken, ct).ConfigureAwait(false);
+					if (end == SessionEnd.Done) break;
+					if (end == SessionEnd.Continue) continue;
 
-					var uid = uids[i];
-					if (!_shouldDelete(uid)) continue;
-
-					try
+					if (end == SessionEnd.GiveUp)
 					{
-						// 削除前に本文・添付をフル取得してローカル保存（消失防止）。
-						// 生ストリームで取得し、パースと同一バイト列から origin_hash（同期用）を計算する。
-						using var raw = await client.GetStreamAsync(i, headersOnly: false, ct).ConfigureAwait(false);
-						var (message, originHash) = await RawMessageLoader.LoadWithHashAsync(raw, ct).ConfigureAwait(false);
-						var full = await Pop3Protocol.BuildFullEmailAsync(message, _owner.AccountId, uid, originHash).ConfigureAwait(false);
-						await _saveBeforeDelete(full).ConfigureAwait(false);
-
-						await client.DeleteMessageAsync(i, ct).ConfigureAwait(false);
-						deleted++;
+						CpLog.Warn($"[POP3]保存期限削除を中断(acct={_owner.AccountId}): 切断が続いたため、残りは次回の受信で処理します。削除済み {progress.Deleted} 件");
+						return progress.Deleted;
 					}
-					catch (Exception ex)
-					{
-						CpLog.Err($"[POP3]保存期限削除に失敗(acct={_owner.AccountId}, uid={uid}): {ex.Message}", ex);
-					}
+					CpLog.Warn($"[POP3]保存期限削除の途中で切断されたため、再接続して続けます(acct={_owner.AccountId}): 削除済み {progress.Deleted} 件");
+					await Task.Delay(_owner.RetentionReconnectDelay * Math.Max(1, progress.CutsWithoutProgress), ct).ConfigureAwait(false);
 				}
 
-				CpLog.Debug($"[POP3]保存期限削除(acct={_owner.AccountId}): {deleted} 件をサーバから削除しました。");
+				CpLog.Debug($"[POP3]保存期限削除(acct={_owner.AccountId}): {progress.Deleted} 件をサーバから削除しました。");
+			}
+			catch (OperationCanceledException)
+			{
+				CpLog.Debug($"[POP3]保存期限処理を中断(acct={_owner.AccountId}): 削除済み {progress.Deleted} 件");
 			}
 			catch (Exception ex)
 			{
 				CpLog.Err($"[POP3]保存期限削除の処理に失敗(acct={_owner.AccountId}): {ex.Message}", ex);
 			}
-			// DELE の確定（QUIT）はセッションスコープの Dispose が行う。
-			return deleted;
+			return progress.Deleted;
+		}
+
+		private enum SessionEnd { Done, Continue, Reconnect, GiveUp }
+
+		/// <summary>
+		/// 1 セッション分（接続→DELE→QUIT）を処理する。DELE は QUIT で初めて確定し、その前に切断されると
+		/// すべて取り消されるため（RFC 1939）、一定件数ごとに QUIT する。
+		/// </summary>
+		private async Task<SessionEnd> RunSessionAsync(Pop3Client client, RetentionProgress progress, bool first, CancellationToken stopToken, CancellationToken ct)
+		{
+			var marked = new List<string>(); // このセッションで DELE したもの（QUIT で確定）
+			string? current = null;
+			var end = SessionEnd.Done;
+			bool cut = false;
+
+			Pop3Session session;
+			try
+			{
+				session = await _owner.BeginSessionAsync(ct).ConfigureAwait(false);
+			}
+			// 最初の接続の失敗と認証の拒否は再試行しない（次回の受信に任せる）。
+			catch (Exception ex) when (!first && ex is not OperationCanceledException && ex is not MailKit.Security.AuthenticationException)
+			{
+				CpLog.Warn($"[POP3]保存期限削除の再接続に失敗(acct={_owner.AccountId}): {ex.Message}");
+				return progress.RegisterCut(null) ? SessionEnd.Reconnect : SessionEnd.GiveUp;
+			}
+
+			await using (session)
+			{
+				// メッセージ番号はこの接続の間だけ有効。割り込みコマンドが接続し直すと番号がずれ、
+				// 別のメールを消すおそれがあるため、接続が替わったら一覧から取り直す。
+				int generation = _owner.ConnectionGeneration;
+				try
+				{
+					var uids = await client.GetMessageUidsAsync(ct).ConfigureAwait(false);
+
+					var seen = new HashSet<string>(StringComparer.Ordinal);
+					var duplicated = new HashSet<string>(StringComparer.Ordinal);
+					foreach (var u in uids)
+						if (!seen.Add(u)) duplicated.Add(u);
+
+					// 前の切断で削除が確定しなかった分があれば、先にそれだけを DELE→QUIT で確定する。
+					bool pendingOnly = false;
+					foreach (var u in seen)
+						if (progress.IsSaved(u)) { pendingOnly = true; break; }
+					if (pendingOnly) end = SessionEnd.Continue;
+
+					for (int i = 0; i < uids.Count; i++)
+					{
+						ct.ThrowIfCancellationRequested();
+						await _owner.DrainHighAsync(stopToken).ConfigureAwait(false);
+
+						if (_owner.ConnectionGeneration != generation)
+						{
+							// 接続が替わった＝前の接続の DELE は取り消されている。
+							marked.Clear();
+							end = SessionEnd.Continue;
+							break;
+						}
+
+						var uid = uids[i];
+						if (!_shouldDelete(uid) || progress.IsFinished(uid)) continue;
+						if (pendingOnly && !progress.IsSaved(uid)) continue;
+
+						current = uid;
+						try
+						{
+							// 保存済みなら取り直さない。UID が重複するメールは中身が別の可能性があるため必ず保存する。
+							if (!progress.IsSaved(uid) || duplicated.Contains(uid))
+							{
+								// 削除前に本文・添付をフル取得してローカル保存（消失防止）。
+								// 生ストリームで取得し、パースと同一バイト列から origin_hash（同期用）を計算する。
+								using var raw = await client.GetStreamAsync(i, headersOnly: false, ct).ConfigureAwait(false);
+								var (message, originHash) = await RawMessageLoader.LoadWithHashAsync(raw, ct).ConfigureAwait(false);
+								var full = await Pop3Protocol.BuildFullEmailAsync(message, _owner.AccountId, uid, originHash).ConfigureAwait(false);
+								await _saveBeforeDelete(full).ConfigureAwait(false);
+								progress.MarkSaved(uid);
+							}
+
+							await client.DeleteMessageAsync(i, ct).ConfigureAwait(false);
+							marked.Add(uid);
+						}
+						catch (Exception ex) when (client.IsConnected && ex is not OperationCanceledException)
+						{
+							// このメールだけの失敗。サーバには残し、次のメールへ進む。
+							CpLog.Err($"[POP3]保存期限削除に失敗(acct={_owner.AccountId}, uid={uid}): {ex.Message}", ex);
+							progress.Skip(uid);
+						}
+						current = null;
+
+						if (marked.Count >= RetentionProgress.BatchSize)
+						{
+							end = SessionEnd.Continue;
+							break;
+						}
+					}
+				}
+				catch (Exception ex) when (!client.IsConnected && ex is not OperationCanceledException)
+				{
+					CpLog.Warn($"[POP3]保存期限削除中に切断(acct={_owner.AccountId}, uid={current ?? "-"}): {ex.Message}");
+					cut = true;
+				}
+
+				if (!client.IsConnected) cut = true;
+			}
+			// DELE の確定（QUIT）は上のセッションスコープの Dispose が行う。
+
+			if (cut)
+				return progress.RegisterCut(current) ? SessionEnd.Reconnect : SessionEnd.GiveUp;
+
+			progress.MarkDeleted(marked);
+			return end;
 		}
 	}
 }

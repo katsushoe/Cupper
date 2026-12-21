@@ -101,6 +101,12 @@ namespace Cupper.Mail.Services.Pop3
 		/// <summary>受信進捗を発火する。</summary>
 		internal void RaiseProgress(string accountName, int current, int total) => Progress?.Invoke(accountName, current, total);
 
+		/// <summary>接続し直すたびに増える番号。メッセージ番号の一覧が今の接続のものかの判定に使う。</summary>
+		internal int ConnectionGeneration { get; private set; }
+
+		/// <summary>保存期限削除の途中で切断されたとき、再接続までの待ち時間（続けて切断されるほど延ばす）。</summary>
+		internal TimeSpan RetentionReconnectDelay { get; set; } = TimeSpan.FromSeconds(2);
+
 		// セッション所有フラグ。単一コンシューマ（ベルトスレッド）のみが触るため同期不要。
 		// 高優先割り込み（DrainHighAsync 経由）で実行されたコマンドは true を見て
 		// 「入れ子」となり、外側コマンドのセッションを共有する（切断しない）。
@@ -142,6 +148,7 @@ namespace Cupper.Mail.Services.Pop3
 			{
 				await _client.ConnectAsync(pop3acc.Pop3Host, pop3acc.Pop3Port,
 					Pop3Protocol.ToSecureSocketOptions(pop3acc.Pop3Ssl), ct).ConfigureAwait(false);
+				ConnectionGeneration++;
 			}
 
 			if (!_client.IsAuthenticated)
