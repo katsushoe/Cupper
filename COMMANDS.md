@@ -262,4 +262,4 @@ dotnet publish src\CupperService\CupperService.csproj -c Release -o "$Root\bin\s
 .\installer\Test-Package.ps1 -Path .\installer\bin\Cupper-<版>-x64.msi
 ```
 - x64 .NET 8 Desktop Runtime が必要。ユーザー別 MSI は %LOCALAPPDATA%\Programs\Akatsukisoft\Cupper に配置し、スタートメニューに Cupper を追加する。
-- 1.x とは別製品としてインストールする。旧 Windows サービスやデータは自動移行しない。同一アカウントを新旧両方で受信しないこと。
+- 1.x とは別製品としてインストールする。旧 Windows サービス（`CupperService`）が登録されている間は導入・更新を中止し、先にアンインストールするよう案内する。データは自動移行しないため、アカウントは新版で登録し直す。同一アカウントを新旧両方で受信しないこと。

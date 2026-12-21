@@ -1,8 +1,14 @@
 ﻿<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <Package Name="Cupper" Manufacturer="Akatsukisoft" Version="$(Version)"
-           UpgradeCode="5BF888AA-787A-4900-A1BA-F84B8911DE37" Scope="perUser" InstallerVersion="500">
+           UpgradeCode="5BF888AA-787A-4900-A1BA-F84B8911DE37" Scope="perUser" InstallerVersion="500" Codepage="932">
     <!-- MSI compares only the first three version fields, so a.b.c.d -> a.b.c.d+1 needs same-version upgrades. -->
     <MajorUpgrade Schedule="afterInstallInitialize" AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer version of Cupper is installed." />
+    <!-- The 1.x Windows service would receive the same mail twice. A per-user package cannot detect or remove the
+         per-machine product through the Upgrade table, so look for the service itself and ask the user to remove it. -->
+    <Property Id="LEGACYSERVICE">
+      <RegistrySearch Id="FindLegacyService" Root="HKLM" Key="SYSTEM\CurrentControlSet\Services\CupperService" Name="ImagePath" Type="raw" />
+    </Property>
+    <Launch Condition="Installed OR NOT LEGACYSERVICE" Message="旧版の CupperService（Windows サービス版）が残っています。メールの二重受信を防ぐため、Windows の「設定」→「アプリ」→「インストールされているアプリ」で「CupperService」をアンインストールしてから、もう一度実行してください。 / Uninstall the old CupperService (Windows service edition) first, then run this installer again." />
     <MediaTemplate EmbedCab="yes" />
     <StandardDirectory Id="LocalAppDataFolder">
       <Directory Id="Programs" Name="Programs">

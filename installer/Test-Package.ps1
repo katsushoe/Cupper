@@ -28,5 +28,6 @@ if (!(Read-MsiColumn "SELECT ``Condition`` FROM ``InstallExecuteSequence`` WHERE
 foreach ($name in 'StopCupper','RestartCupper') {
     if (!(Read-MsiColumn "SELECT ``Sequence`` FROM ``InstallExecuteSequence`` WHERE ``Action``='$name'")) { throw "Missing $name" }
 }
+if (!(Read-MsiColumn 'SELECT `Condition` FROM `LaunchCondition`' | Where-Object { $_ -eq 'Installed OR NOT LEGACYSERVICE' })) { throw 'Missing legacy service check' }
 if ((Get-FileHash $path).Hash -ne ((Get-Content "$path.sha256") -split ' ')[0]) { throw 'SHA256 mismatch' }
 Write-Output "OK x64 $vendor $version files=$($files.Count) per-user tray"
