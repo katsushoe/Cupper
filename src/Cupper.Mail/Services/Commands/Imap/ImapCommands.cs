@@ -143,50 +143,67 @@ namespace Cupper.Mail.Services.Commands.Imap
 
 		protected override async Task<int> RunAsync(ImapClient client, CancellationToken ct)
 		{
-			int received = 0;
-			int skipped = 0;
+			int received = 0, skipped = 0, total = 0;
+			var progress = new TransferProgress();
 
-			var inbox = await _owner.EnsureInboxAsync(ct).ConfigureAwait(false);
-			var uids = await inbox.SearchAsync(SearchQuery.All, ct).ConfigureAwait(false);
-			int total = uids.Count;
+			bool completed = await ResumableTransfer.RunAsync($"[IMAP4]受信", _owner.AccountId, _owner.ReconnectDelay, progress,
+				() => !client.IsConnected, PassAsync, ct).ConfigureAwait(false);
 
-			// UID は UIDVALIDITY 込みで保存・照合する。UIDVALIDITY が変わると既存 UID は一致しなくなり
-			// 全件が再受信対象になるが、保存側の message_id 照合で既存行に統合される（重複しない）。
-			uint uidValidity = inbox.UidValidity;
-
-			for (int i = 0; i < total; i++)
-			{
-				ct.ThrowIfCancellationRequested();
-
-				// クリック本文取得などの高優先を割り込ませる
-				await _owner.DrainHighAsync(ct).ConfigureAwait(false);
-
-				var uid = uids[i];
-				var uidStr = ImapUid.Format("INBOX", uidValidity, uid);
-				_owner.RaiseProgress(_accountName, i + 1, total);
-
-				if (_existingUids.Contains(uidStr))
-				{
-					skipped++;
-					continue;
-				}
-
-				try
-				{
-					var headers = await inbox.GetHeadersAsync(uid, ct).ConfigureAwait(false);
-					var email = ImapProtocol.BuildHeaderEmail(headers, _owner.AccountId, uidStr);
-					await _onReceived(email).ConfigureAwait(false);
-					received++;
-				}
-				catch (Exception ex)
-				{
-					// 個々のメール取得失敗は記録して継続（接続レベルの失敗ではない）
-					CpLog.Err($"[IMAP4]メールの受信に失敗(acct={_owner.AccountId}): {ex.Message}", ex);
-				}
-			}
-
-			CpLog.Debug($"[IMAP4]受信完了(acct={_owner.AccountId}): 新規 {received} 件 / スキップ {skipped} 件 / サーバー総数 {total} 件");
+			CpLog.Debug($"[IMAP4]受信{(completed ? "完了" : "中断")}(acct={_owner.AccountId}): 新規 {received} 件 / スキップ {skipped} 件 / サーバー総数 {total} 件");
 			return received;
+
+			async Task<bool> PassAsync()
+			{
+				var inbox = await _owner.EnsureInboxAsync(ct).ConfigureAwait(false);
+				progress.HasConnected = true;
+				var uids = await inbox.SearchAsync(SearchQuery.All, ct).ConfigureAwait(false);
+				total = uids.Count;
+				skipped = 0;
+
+				// UID は UIDVALIDITY 込みで保存・照合する。UIDVALIDITY が変わると既存 UID は一致しなくなり
+				// 全件が再受信対象になるが、保存側の message_id 照合で既存行に統合される（重複しない）。
+				uint uidValidity = inbox.UidValidity;
+
+				for (int i = 0; i < total; i++)
+				{
+					ct.ThrowIfCancellationRequested();
+
+					// クリック本文取得などの高優先を割り込ませる
+					await _owner.DrainHighAsync(ct).ConfigureAwait(false);
+
+					// 割り込みが接続し直した・別フォルダを開いた場合は、開き直して一覧から取り直す。
+					if (!client.IsConnected || !inbox.IsOpen) return true;
+
+					var uid = uids[i];
+					var uidStr = ImapUid.Format("INBOX", uidValidity, uid);
+					_owner.RaiseProgress(_accountName, i + 1, total);
+
+					if (_existingUids.Contains(uidStr))
+					{
+						skipped++;
+						continue;
+					}
+					if (progress.IsFinished(uidStr)) continue; // 今回受信済み
+
+					progress.Current = uidStr;
+					try
+					{
+						var headers = await inbox.GetHeadersAsync(uid, ct).ConfigureAwait(false);
+						var email = ImapProtocol.BuildHeaderEmail(headers, _owner.AccountId, uidStr);
+						await _onReceived(email).ConfigureAwait(false);
+						received++;
+						progress.MarkFinished(uidStr);
+					}
+					catch (Exception ex) when (client.IsConnected && ex is not OperationCanceledException)
+					{
+						// 個々のメール取得失敗は記録して継続（接続レベルの失敗ではない）
+						CpLog.Err($"[IMAP4]メールの受信に失敗(acct={_owner.AccountId}): {ex.Message}", ex);
+						progress.Skip(uidStr);
+					}
+					progress.Current = null;
+				}
+				return false;
+			}
 		}
 	}
 
@@ -226,68 +243,91 @@ namespace Cupper.Mail.Services.Commands.Imap
 		protected override async Task<int> RunAsync(ImapClient client, CancellationToken ct)
 		{
 			var mailbox = _folder.ToString();
+			bool supported = true;
+			int received = 0, skipped = 0, total = 0;
+			var progress = new TransferProgress();
 
-			await _owner.EnsureConnectedAsync(ct).ConfigureAwait(false);
-
-			IMailFolder? folder;
-			try
-			{
-				folder = client.GetFolder(ToSpecialFolder(_folder));
-			}
-			catch (NotSupportedException)
-			{
-				// サーバーが SPECIAL-USE/XLIST 拡張自体に非対応（1フォルダの欠落ではなく機能自体が無い）。
-				folder = null;
-			}
-
-			if (folder == null)
+			bool completed = await ResumableTransfer.RunAsync($"[IMAP4]{mailbox} 受信", _owner.AccountId, _owner.ReconnectDelay, progress,
+				() => !client.IsConnected, PassAsync, ct).ConfigureAwait(false);
+			if (!supported)
 			{
 				CpLog.Debug($"[IMAP4]{mailbox} 受信をスキップ(acct={_owner.AccountId}): サーバーが対応フォルダを公開していません。");
 				return 0;
 			}
 
-			int received = 0;
-			int skipped = 0;
+			CpLog.Debug($"[IMAP4]{mailbox} 受信{(completed ? "完了" : "中断")}(acct={_owner.AccountId}): 新規 {received} 件 / スキップ {skipped} 件 / サーバー総数 {total} 件");
+			return received;
 
-			await folder.OpenAsync(FolderAccess.ReadOnly, ct).ConfigureAwait(false);
-			var uids = await folder.SearchAsync(SearchQuery.All, ct).ConfigureAwait(false);
-			int total = uids.Count;
-
-			uint uidValidity = folder.UidValidity;
-
-			for (int i = 0; i < total; i++)
+			async Task<bool> PassAsync()
 			{
-				ct.ThrowIfCancellationRequested();
+				await _owner.EnsureConnectedAsync(ct).ConfigureAwait(false);
+				progress.HasConnected = true;
 
-				// クリック本文取得などの高優先を割り込ませる
-				await _owner.DrainHighAsync(ct).ConfigureAwait(false);
-
-				var uid = uids[i];
-				var uidStr = ImapUid.Format(mailbox, uidValidity, uid);
-				_owner.RaiseProgress(_accountName, i + 1, total);
-
-				if (_existingUids.Contains(uidStr))
-				{
-					skipped++;
-					continue;
-				}
-
+				IMailFolder? folder;
 				try
 				{
-					var headers = await folder.GetHeadersAsync(uid, ct).ConfigureAwait(false);
-					var email = ImapProtocol.BuildHeaderEmail(headers, _owner.AccountId, uidStr);
-					await _onReceived(email).ConfigureAwait(false);
-					received++;
+					folder = client.GetFolder(ToSpecialFolder(_folder));
 				}
-				catch (Exception ex)
+				catch (NotSupportedException)
 				{
-					// 個々のメール取得失敗は記録して継続（接続レベルの失敗ではない）
-					CpLog.Err($"[IMAP4]{mailbox} メールの受信に失敗(acct={_owner.AccountId}): {ex.Message}", ex);
+					// サーバーが SPECIAL-USE/XLIST 拡張自体に非対応（1フォルダの欠落ではなく機能自体が無い）。
+					folder = null;
 				}
-			}
+				if (folder == null)
+				{
+					supported = false;
+					return false;
+				}
 
-			CpLog.Debug($"[IMAP4]{mailbox} 受信完了(acct={_owner.AccountId}): 新規 {received} 件 / スキップ {skipped} 件 / サーバー総数 {total} 件");
-			return received;
+				await folder.OpenAsync(FolderAccess.ReadOnly, ct).ConfigureAwait(false);
+				var uids = await folder.SearchAsync(SearchQuery.All, ct).ConfigureAwait(false);
+				total = uids.Count;
+				skipped = 0;
+
+				// UID は UIDVALIDITY 込みで保存・照合する。UIDVALIDITY が変わると既存 UID は一致しなくなり
+				// 全件が再受信対象になるが、保存側の message_id 照合で既存行に統合される（重複しない）。
+				uint uidValidity = folder.UidValidity;
+
+				for (int i = 0; i < total; i++)
+				{
+					ct.ThrowIfCancellationRequested();
+
+					// クリック本文取得などの高優先を割り込ませる
+					await _owner.DrainHighAsync(ct).ConfigureAwait(false);
+
+					// 割り込みが接続し直した・別フォルダを開いた場合は、開き直して一覧から取り直す。
+					if (!client.IsConnected || !folder.IsOpen) return true;
+
+					var uid = uids[i];
+					var uidStr = ImapUid.Format(mailbox, uidValidity, uid);
+					_owner.RaiseProgress(_accountName, i + 1, total);
+
+					if (_existingUids.Contains(uidStr))
+					{
+						skipped++;
+						continue;
+					}
+					if (progress.IsFinished(uidStr)) continue; // 今回受信済み
+
+					progress.Current = uidStr;
+					try
+					{
+						var headers = await folder.GetHeadersAsync(uid, ct).ConfigureAwait(false);
+						var email = ImapProtocol.BuildHeaderEmail(headers, _owner.AccountId, uidStr);
+						await _onReceived(email).ConfigureAwait(false);
+						received++;
+						progress.MarkFinished(uidStr);
+					}
+					catch (Exception ex) when (client.IsConnected && ex is not OperationCanceledException)
+					{
+						// 個々のメール取得失敗は記録して継続（接続レベルの失敗ではない）
+						CpLog.Err($"[IMAP4]{mailbox} メールの受信に失敗(acct={_owner.AccountId}): {ex.Message}", ex);
+						progress.Skip(uidStr);
+					}
+					progress.Current = null;
+				}
+				return false;
+			}
 		}
 	}
 
@@ -319,42 +359,13 @@ namespace Cupper.Mail.Services.Commands.Imap
 			var ct = linked.Token;
 
 			int fetched = 0;
+			var progress = new TransferProgress();
 			try
 			{
-				var inbox = await _owner.EnsureInboxAsync(ct).ConfigureAwait(false);
+				bool completed = await ResumableTransfer.RunAsync("[IMAP4]本文先読み", _owner.AccountId, _owner.ReconnectDelay, progress,
+					() => !client.IsConnected, PassAsync, ct).ConfigureAwait(false);
 
-				foreach (var t in _targets)
-				{
-					ct.ThrowIfCancellationRequested();
-
-					// 先読み中もクリック本文取得を優先処理する
-					await _owner.DrainHighAsync(stopToken).ConfigureAwait(false);
-
-					// UIDVALIDITY 不一致の UID は別メールを指し得るためスキップ（次回受信で UID が更新される）
-					if (!ImapUid.TryParse(t.Uid, "INBOX", inbox.UidValidity, out var uid))
-						continue;
-
-					try
-					{
-						// 生ストリームで取得し、パースと同一バイト列から origin_hash（同期用）を計算する。
-						using var raw = await inbox.GetStreamAsync(uid, ct).ConfigureAwait(false);
-						var (message, originHash) = await RawMessageLoader.LoadWithHashAsync(raw, ct).ConfigureAwait(false);
-						var full = await ImapProtocol.BuildFullEmailAsync(message, _owner.AccountId, t.Uid, originHash).ConfigureAwait(false);
-						await _onFetched(t.Id, full).ConfigureAwait(false);
-						fetched++;
-					}
-					catch (OperationCanceledException) { throw; }
-					catch (MessageNotFoundException)
-					{
-						CpLog.Warn($"[IMAP4]本文先読み: UID {t.Uid} がサーバーに見つかりません。");
-					}
-					catch (Exception ex)
-					{
-						CpLog.Err($"[IMAP4]本文先読みに失敗(acct={_owner.AccountId}, uid={t.Uid}): {ex.Message}", ex);
-					}
-				}
-
-				CpLog.Debug($"[IMAP4]本文先読み完了(acct={_owner.AccountId}): {fetched} 件 / 対象 {_targets.Count} 件");
+				CpLog.Debug($"[IMAP4]本文先読み{(completed ? "完了" : "中断")}(acct={_owner.AccountId}): {fetched} 件 / 対象 {_targets.Count} 件");
 			}
 			catch (OperationCanceledException)
 			{
@@ -365,6 +376,52 @@ namespace Cupper.Mail.Services.Commands.Imap
 				CpLog.Err($"[IMAP4]本文先読みの処理に失敗(acct={_owner.AccountId}): {ex.Message}", ex);
 			}
 			return fetched;
+
+			async Task<bool> PassAsync()
+			{
+				var inbox = await _owner.EnsureInboxAsync(ct).ConfigureAwait(false);
+				progress.HasConnected = true;
+
+				foreach (var t in _targets)
+				{
+					ct.ThrowIfCancellationRequested();
+
+					// 先読み中もクリック本文取得を優先処理する
+					await _owner.DrainHighAsync(stopToken).ConfigureAwait(false);
+
+					// 割り込みが接続し直した場合は、INBOX を開き直して続ける。
+					if (!client.IsConnected || !inbox.IsOpen) return true;
+
+					// UIDVALIDITY 不一致の UID は別メールを指し得るためスキップ（次回受信で UID が更新される）
+					var key = t.Id.ToString(System.Globalization.CultureInfo.InvariantCulture);
+					if (progress.IsFinished(key) || !ImapUid.TryParse(t.Uid, "INBOX", inbox.UidValidity, out var uid))
+						continue;
+
+					progress.Current = key;
+					try
+					{
+						// 生ストリームで取得し、パースと同一バイト列から origin_hash（同期用）を計算する。
+						using var raw = await inbox.GetStreamAsync(uid, ct).ConfigureAwait(false);
+						var (message, originHash) = await RawMessageLoader.LoadWithHashAsync(raw, ct).ConfigureAwait(false);
+						var full = await ImapProtocol.BuildFullEmailAsync(message, _owner.AccountId, t.Uid, originHash).ConfigureAwait(false);
+						await _onFetched(t.Id, full).ConfigureAwait(false);
+						fetched++;
+						progress.MarkFinished(key);
+					}
+					catch (MessageNotFoundException)
+					{
+						CpLog.Warn($"[IMAP4]本文先読み: UID {t.Uid} がサーバーに見つかりません。");
+						progress.Skip(key);
+					}
+					catch (Exception ex) when (client.IsConnected && ex is not OperationCanceledException)
+					{
+						CpLog.Err($"[IMAP4]本文先読みに失敗(acct={_owner.AccountId}, uid={t.Uid}): {ex.Message}", ex);
+						progress.Skip(key);
+					}
+					progress.Current = null;
+				}
+				return false;
+			}
 		}
 	}
 
@@ -404,20 +461,8 @@ namespace Cupper.Mail.Services.Commands.Imap
 			{
 				CpLog.Debug($"[IMAP4]保存期限処理開始(acct={_owner.AccountId})");
 
-				for (bool first = true; ; first = false)
-				{
-					var end = await RunPassAsync(client, progress, first, stopToken, ct).ConfigureAwait(false);
-					if (end == PassEnd.Done) break;
-					if (end == PassEnd.Restart) continue;
-
-					if (end == PassEnd.GiveUp)
-					{
-						CpLog.Warn($"[IMAP4]保存期限削除を中断(acct={_owner.AccountId}): 切断が続いたため、残りは次回の受信で処理します。削除済み {progress.Deleted} 件");
-						return progress.Deleted;
-					}
-					CpLog.Warn($"[IMAP4]保存期限削除の途中で切断されたため、再接続して続けます(acct={_owner.AccountId}): 削除済み {progress.Deleted} 件");
-					await Task.Delay(_owner.RetentionReconnectDelay * Math.Max(1, progress.CutsWithoutProgress), ct).ConfigureAwait(false);
-				}
+				await ResumableTransfer.RunAsync("[IMAP4]保存期限削除", _owner.AccountId, _owner.ReconnectDelay, progress,
+					() => !client.IsConnected, () => RunPassAsync(client, progress, stopToken, ct), ct).ConfigureAwait(false);
 
 				CpLog.Debug($"[IMAP4]保存期限削除(acct={_owner.AccountId}): {progress.Deleted} 件をサーバから削除しました。");
 			}
@@ -442,93 +487,74 @@ namespace Cupper.Mail.Services.Commands.Imap
 			return progress.Deleted;
 		}
 
-		private enum PassEnd { Done, Restart, Reconnect, GiveUp }
-
 		private bool _warnedNoUidPlus;
 
 		/// <summary>INBOX を開いて対象を一覧し、「本文保存→\Deleted→EXPUNGE」を一定件数ごとに行う。</summary>
-		private async Task<PassEnd> RunPassAsync(ImapClient client, RetentionProgress progress, bool first, CancellationToken stopToken, CancellationToken ct)
+		/// <returns>一覧を取り直して続けるなら true。</returns>
+		private async Task<bool> RunPassAsync(ImapClient client, RetentionProgress progress, CancellationToken stopToken, CancellationToken ct)
 		{
-			IMailFolder inbox;
-			try
+			// \Deleted / EXPUNGE には ReadWrite が必要（通常コマンドは ReadOnly で開いている）。
+			var inbox = await _owner.EnsureInboxAsync(FolderAccess.ReadWrite, ct).ConfigureAwait(false);
+			progress.HasConnected = true;
+
+			var uids = await inbox.SearchAsync(SearchQuery.All, ct).ConfigureAwait(false);
+			uint uidValidity = inbox.UidValidity;
+
+			// 前の切断で削除が確定しなかった分（保存済み）を先に確定し、その後で残りを処理する。
+			var pending = new List<(UniqueId Uid, string Key)>();
+			var rest = new List<(UniqueId Uid, string Key)>();
+			foreach (var uid in uids)
 			{
-				// \Deleted / EXPUNGE には ReadWrite が必要（通常コマンドは ReadOnly で開いている）。
-				inbox = await _owner.EnsureInboxAsync(FolderAccess.ReadWrite, ct).ConfigureAwait(false);
+				var key = ImapUid.Format("INBOX", uidValidity, uid);
+				if (!_shouldDelete(key) || progress.IsFinished(key)) continue;
+				(progress.IsSaved(key) ? pending : rest).Add((uid, key));
 			}
-			// 最初の接続の失敗と認証の拒否は再試行しない（次回の受信に任せる）。
-			catch (Exception ex) when (!first && ex is not OperationCanceledException && ex is not MailKit.Security.AuthenticationException)
+			if (pending.Count > 0)
+				await DeleteAsync(inbox, pending, progress, ct).ConfigureAwait(false);
+
+			// 削除前保存が成功したものだけを削除対象に積む（保存失敗メールをサーバから消さない）。
+			var batch = new List<(UniqueId Uid, string Key)>();
+			foreach (var item in rest)
 			{
-				CpLog.Warn($"[IMAP4]保存期限削除の再接続に失敗(acct={_owner.AccountId}): {ex.Message}");
-				return progress.RegisterCut(null) ? PassEnd.Reconnect : PassEnd.GiveUp;
-			}
+				ct.ThrowIfCancellationRequested();
 
-			string? current = null;
-			try
-			{
-				var uids = await inbox.SearchAsync(SearchQuery.All, ct).ConfigureAwait(false);
-				uint uidValidity = inbox.UidValidity;
+				// クリック本文取得などの高優先を割り込ませる
+				await _owner.DrainHighAsync(stopToken).ConfigureAwait(false);
 
-				// 前の切断で削除が確定しなかった分（保存済み）を先に確定し、その後で残りを処理する。
-				var pending = new List<(UniqueId Uid, string Key)>();
-				var rest = new List<(UniqueId Uid, string Key)>();
-				foreach (var uid in uids)
+				// 割り込みが接続し直した・別フォルダを開いた場合は、INBOX を開き直して一覧から取り直す。
+				if (!client.IsConnected || !inbox.IsOpen || inbox.Access != FolderAccess.ReadWrite || !ReferenceEquals(client.Inbox, inbox))
+					return true;
+
+				progress.Current = item.Key;
+				try
 				{
-					var key = ImapUid.Format("INBOX", uidValidity, uid);
-					if (!_shouldDelete(key) || progress.IsFinished(key)) continue;
-					(progress.IsSaved(key) ? pending : rest).Add((uid, key));
-				}
-				if (pending.Count > 0)
-					await DeleteAsync(inbox, pending, progress, ct).ConfigureAwait(false);
+					// 削除前に本文・添付をフル取得してローカル保存（消失防止）。
+					// 生ストリームで取得し、パースと同一バイト列から origin_hash（同期用）を計算する。
+					using var raw = await inbox.GetStreamAsync(item.Uid, ct).ConfigureAwait(false);
+					var (message, originHash) = await RawMessageLoader.LoadWithHashAsync(raw, ct).ConfigureAwait(false);
+					var full = await ImapProtocol.BuildFullEmailAsync(message, _owner.AccountId, item.Key, originHash).ConfigureAwait(false);
+					await _saveBeforeDelete(full).ConfigureAwait(false);
 
-				// 削除前保存が成功したものだけを削除対象に積む（保存失敗メールをサーバから消さない）。
-				var batch = new List<(UniqueId Uid, string Key)>();
-				foreach (var item in rest)
+					progress.MarkSaved(item.Key);
+					batch.Add(item);
+				}
+				catch (Exception ex) when (client.IsConnected && ex is not OperationCanceledException)
 				{
-					ct.ThrowIfCancellationRequested();
-
-					// クリック本文取得などの高優先を割り込ませる
-					await _owner.DrainHighAsync(stopToken).ConfigureAwait(false);
-
-					// 割り込みが接続し直した・別フォルダを開いた場合は、INBOX を開き直して一覧から取り直す。
-					if (!client.IsConnected || !inbox.IsOpen || inbox.Access != FolderAccess.ReadWrite || !ReferenceEquals(client.Inbox, inbox))
-						return PassEnd.Restart;
-
-					current = item.Key;
-					try
-					{
-						// 削除前に本文・添付をフル取得してローカル保存（消失防止）。
-						// 生ストリームで取得し、パースと同一バイト列から origin_hash（同期用）を計算する。
-						using var raw = await inbox.GetStreamAsync(item.Uid, ct).ConfigureAwait(false);
-						var (message, originHash) = await RawMessageLoader.LoadWithHashAsync(raw, ct).ConfigureAwait(false);
-						var full = await ImapProtocol.BuildFullEmailAsync(message, _owner.AccountId, item.Key, originHash).ConfigureAwait(false);
-						await _saveBeforeDelete(full).ConfigureAwait(false);
-
-						progress.MarkSaved(item.Key);
-						batch.Add(item);
-					}
-					catch (Exception ex) when (client.IsConnected && ex is not OperationCanceledException)
-					{
-						// このメールだけの失敗。サーバには残し、次のメールへ進む。
-						CpLog.Err($"[IMAP4]保存期限削除の事前保存に失敗(acct={_owner.AccountId}, uid={item.Key}): {ex.Message}", ex);
-						progress.Skip(item.Key);
-					}
-					current = null;
-
-					if (batch.Count >= RetentionProgress.BatchSize)
-					{
-						await DeleteAsync(inbox, batch, progress, ct).ConfigureAwait(false);
-						batch.Clear();
-					}
+					// このメールだけの失敗。サーバには残し、次のメールへ進む。
+					CpLog.Err($"[IMAP4]保存期限削除の事前保存に失敗(acct={_owner.AccountId}, uid={item.Key}): {ex.Message}", ex);
+					progress.Skip(item.Key);
 				}
-				if (batch.Count > 0)
+				progress.Current = null;
+
+				if (batch.Count >= RetentionProgress.BatchSize)
+				{
 					await DeleteAsync(inbox, batch, progress, ct).ConfigureAwait(false);
-				return PassEnd.Done;
+					batch.Clear();
+				}
 			}
-			catch (Exception ex) when (!client.IsConnected && ex is not OperationCanceledException)
-			{
-				CpLog.Warn($"[IMAP4]保存期限削除中に切断(acct={_owner.AccountId}, uid={current ?? "-"}): {ex.Message}");
-				return progress.RegisterCut(current) ? PassEnd.Reconnect : PassEnd.GiveUp;
-			}
+			if (batch.Count > 0)
+				await DeleteAsync(inbox, batch, progress, ct).ConfigureAwait(false);
+			return false;
 		}
 
 		private async Task DeleteAsync(IMailFolder inbox, List<(UniqueId Uid, string Key)> items, RetentionProgress progress, CancellationToken ct)

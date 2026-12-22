@@ -108,8 +108,8 @@ namespace Cupper.Mail.Services.Imap
 		/// <summary>このプロセッサが担当するアカウント ID。</summary>
 		internal long AccountId => _accountId;
 
-		/// <summary>保存期限削除の途中で切断されたとき、再接続までの待ち時間（続けて切断されるほど延ばす）。</summary>
-		internal TimeSpan RetentionReconnectDelay { get; set; } = TimeSpan.FromSeconds(2);
+		/// <summary>一括処理の途中で切断されたとき、再接続までの待ち時間（続けて切断されるほど延ばす）。</summary>
+		internal TimeSpan ReconnectDelay { get; set; } = TimeSpan.FromSeconds(2);
 
 		/// <summary>長時間コマンドの合間に高優先コマンドを同一接続で割り込み実行する。</summary>
 		internal Task DrainHighAsync(CancellationToken ct) => DrainHighPriorityAsync(ct);

@@ -104,8 +104,11 @@ namespace Cupper.Mail.Services.Pop3
 		/// <summary>接続し直すたびに増える番号。メッセージ番号の一覧が今の接続のものかの判定に使う。</summary>
 		internal int ConnectionGeneration { get; private set; }
 
-		/// <summary>保存期限削除の途中で切断されたとき、再接続までの待ち時間（続けて切断されるほど延ばす）。</summary>
-		internal TimeSpan RetentionReconnectDelay { get; set; } = TimeSpan.FromSeconds(2);
+		/// <summary>一括処理の途中で切断されたとき、再接続までの待ち時間（続けて切断されるほど延ばす）。</summary>
+		internal TimeSpan ReconnectDelay { get; set; } = TimeSpan.FromSeconds(2);
+
+		/// <summary>直前のセッションが、QUIT する前にサーバ側から切断されたか（接続できなかった場合も true）。</summary>
+		internal bool LastSessionCut { get; private set; }
 
 		// セッション所有フラグ。単一コンシューマ（ベルトスレッド）のみが触るため同期不要。
 		// 高優先割り込み（DrainHighAsync 経由）で実行されたコマンドは true を見て
@@ -120,9 +123,19 @@ namespace Cupper.Mail.Services.Pop3
 		/// </summary>
 		internal async Task<Pop3Session> BeginSessionAsync(CancellationToken ct)
 		{
-			await EnsureConnectedAsync(ct).ConfigureAwait(false);
 			if (_sessionActive)
+			{
+				await EnsureConnectedAsync(ct).ConfigureAwait(false);
 				return new Pop3Session(this, ownsSession: false);
+			}
+			try
+			{
+				await EnsureConnectedAsync(ct).ConfigureAwait(false);
+			}
+			finally
+			{
+				LastSessionCut = !_client.IsConnected;
+			}
 			_sessionActive = true;
 			return new Pop3Session(this, ownsSession: true);
 		}
@@ -132,6 +145,7 @@ namespace Cupper.Mail.Services.Pop3
 		{
 			if (!ownsSession) return;
 			_sessionActive = false;
+			LastSessionCut = !_client.IsConnected;
 			await SafeDisconnectAsync(quit: true).ConfigureAwait(false);
 		}
 

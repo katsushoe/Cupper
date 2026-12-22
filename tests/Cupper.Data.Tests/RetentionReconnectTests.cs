@@ -21,11 +21,11 @@ namespace Cupper.Data.Tests
 
 		private static Pop3Processor Pop3(FakeMailServer s) => new Pop3Processor(1, Account,
 			new Pop3AccountDTO { Pop3Host = "127.0.0.1", Pop3Port = s.Port, Pop3Ssl = EnumSslOption.None })
-		{ RetentionReconnectDelay = TimeSpan.FromMilliseconds(5) };
+		{ ReconnectDelay = TimeSpan.FromMilliseconds(5) };
 
 		private static ImapProcessor Imap(FakeMailServer s) => new ImapProcessor(1, Account,
 			new ImapAccountDTO { ImapHost = "127.0.0.1", ImapPort = s.Port, ImapSsl = EnumSslOption.None })
-		{ RetentionReconnectDelay = TimeSpan.FromMilliseconds(5) };
+		{ ReconnectDelay = TimeSpan.FromMilliseconds(5) };
 
 		/// <summary>保存されたメールの件名を記録する。サーバに残っていないメールの保存（＝消した後の保存）は起きないはず。</summary>
 		private static Func<EmailDTO, Task> SaveTo(List<string> saved) => m => { saved.Add(m.Subject); return Task.CompletedTask; };

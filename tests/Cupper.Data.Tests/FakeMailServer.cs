@@ -28,6 +28,9 @@ namespace Cupper.Data.Tests
 		/// <summary>（命令, 接続番号）→ 切断するか。</summary>
 		public Func<string, int, bool> Cut { get; set; } = (_, _) => false;
 
+		/// <summary>この接続番号以降はパスワードを拒否する（POP3）。</summary>
+		public int RejectLoginFrom { get; set; } = int.MaxValue;
+
 		public int Port => ((IPEndPoint)_listener.LocalEndpoint).Port;
 
 		protected FakeMailServer(int count)
@@ -67,6 +70,8 @@ namespace Cupper.Data.Tests
 
 		protected abstract Task SessionAsync(StreamReader reader, StreamWriter writer, Func<string, bool> received);
 
+		protected static string Header(string mail) => mail[..(mail.IndexOf("\r\n\r\n", StringComparison.Ordinal) + 4)];
+
 		public int CountOf(string part)
 		{
 			lock (Commands) return Commands.Count(c => c.Contains(part, StringComparison.Ordinal));
@@ -97,6 +102,8 @@ namespace Cupper.Data.Tests
 					case "UIDL" when p.Length == 1:
 						await writer.WriteAsync("+OK\r\n" + string.Concat(drop.Select((m, i) => $"{i + 1} U{m.Key}\r\n")) + ".\r\n"); break;
 					case "UIDL": await writer.WriteLineAsync($"+OK {p[1]} U{drop[int.Parse(p[1]) - 1].Key}"); break;
+					case "PASS": await writer.WriteLineAsync(Connections >= RejectLoginFrom ? "-ERR rejected" : "+OK"); break;
+					case "TOP": await writer.WriteAsync("+OK\r\n" + Header(drop[int.Parse(p[1]) - 1].Value) + ".\r\n"); break;
 					case "RETR": await writer.WriteAsync("+OK\r\n" + drop[int.Parse(p[1]) - 1].Value + ".\r\n"); break;
 					case "DELE": marked.Add(drop[int.Parse(p[1]) - 1].Key); await writer.WriteLineAsync("+OK"); break;
 					case "QUIT":
@@ -108,7 +115,7 @@ namespace Cupper.Data.Tests
 		}
 	}
 
-	/// <summary>INBOX だけを持つ。\Deleted を立てたメールは EXPUNGE で消える。</summary>
+	/// <summary>INBOX と Sent を持つ（中身は共通）。\Deleted を立てたメールは EXPUNGE で消える。</summary>
 	internal sealed class FakeImapServer : FakeMailServer
 	{
 		private readonly HashSet<int> _flagged = new HashSet<int>();
@@ -124,7 +131,7 @@ namespace Cupper.Data.Tests
 
 		protected override async Task SessionAsync(StreamReader reader, StreamWriter writer, Func<string, bool> received)
 		{
-			const string Caps = "CAPABILITY IMAP4rev1 UIDPLUS";
+			const string Caps = "CAPABILITY IMAP4rev1 UIDPLUS SPECIAL-USE";
 			await writer.WriteLineAsync($"* OK [{Caps}] ready");
 			string? line;
 			while ((line = await reader.ReadLineAsync()) != null)
@@ -137,7 +144,8 @@ namespace Cupper.Data.Tests
 				{
 					case "CAPABILITY": await writer.WriteLineAsync("* " + Caps); break;
 					case "LIST":
-						await writer.WriteLineAsync(line.Contains("INBOX") ? "* LIST () \"/\" INBOX" : "* LIST (\\Noselect) \"/\" \"\""); break;
+						if (line.Contains("SPECIAL-USE")) await writer.WriteLineAsync("* LIST (\\Sent) \"/\" Sent");
+						else await writer.WriteLineAsync(line.Contains("INBOX") ? "* LIST () \"/\" INBOX" : "* LIST (\\Noselect) \"/\" \"\""); break;
 					case "SELECT":
 					case "EXAMINE":
 						await writer.WriteAsync($"* {Mails.Count} EXISTS\r\n* 0 RECENT\r\n* FLAGS (\\Seen \\Deleted)\r\n* OK [PERMANENTFLAGS (\\Seen \\Deleted)] ok\r\n* OK [UIDVALIDITY 7] ok\r\n* OK [UIDNEXT 9999] ok\r\n");
@@ -145,8 +153,9 @@ namespace Cupper.Data.Tests
 					case "UID SEARCH": await writer.WriteLineAsync("* SEARCH" + string.Concat(Mails.Keys.Select(k => " " + k))); break;
 					case "UID FETCH":
 						int uid = int.Parse(p[3]);
-						if (Mails.TryGetValue(uid, out var text))
-							await writer.WriteAsync($"* {Mails.Keys.ToList().IndexOf(uid) + 1} FETCH (UID {uid} BODY[] {{{text.Length}}}\r\n{text})\r\n");
+						bool headerOnly = line.Contains("[HEADER]");
+						if (Mails.TryGetValue(uid, out var text) && (text = headerOnly ? Header(text) : text) != null)
+							await writer.WriteAsync($"* {Mails.Keys.ToList().IndexOf(uid) + 1} FETCH (UID {uid} BODY[{(headerOnly ? "HEADER" : "")}] {{{text.Length}}}\r\n{text})\r\n");
 						break;
 					case "UID STORE": foreach (var k in Set(p[3])) _flagged.Add(k); break;
 					case "UID EXPUNGE":
