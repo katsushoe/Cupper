@@ -62,6 +62,7 @@ namespace CupperService
 		internal async Task StartAsync(Action stop)
 		{
 			CpLog.Init();
+			ServiceLog.Register();
 			CpLog.Buffered = false;
 			_pipeLock = Reserve(CupperSingleInstance.ForPipe(CupperPipe.ReceiveServicePipeName));
 			_dbLock = Reserve(CupperSingleInstance.ForMailDb(Cupper.Data.MailDbConnection.MailDbFilePath));
@@ -90,6 +91,35 @@ namespace CupperService
 				_dbLock?.Dispose();
 				_pipeLock?.Dispose();
 			}
+		}
+	}
+
+	/// <summary>
+	/// 受信サーバーのログファイル（<c>$ROOT\Storm\Logs\service.log</c>）。画面を持たないため、
+	/// 登録しないと警告・エラーがどこにも残らない。
+	/// </summary>
+	internal static class ServiceLog
+	{
+		internal const string FileName = "service.log";
+		private const long MaxBytes = 5L * 1024 * 1024;
+
+		internal static string Folder => Path.Combine(CupperHome.For(CupperHome.Storm), "Logs");
+
+		/// <summary>警告とエラーをファイルへ残す。起動時に上限を超えていれば1世代だけ退避する。</summary>
+		internal static void Register(long maxBytes = MaxBytes)
+		{
+			var file = new FileInfo(Path.Combine(Folder, FileName));
+			try
+			{
+				if (file.Exists && file.Length > maxBytes)
+					file.MoveTo(file.FullName + ".1", overwrite: true);
+			}
+			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+			{
+				// 退避できなくても受信は始める。ログは既存ファイルへ追記される。
+				CpLog.Warn($"CupperService: ログの退避に失敗しました: {ex.Message}");
+			}
+			CpLog.AddLogger(new FileLogger(Folder, FileName), "WE");
 		}
 	}
 
@@ -133,30 +163,64 @@ namespace CupperService
 			_cts?.Dispose();
 		}
 
-		private async Task AcceptLoopAsync(NamedPipeServerStream server, CancellationToken ct)
+		private async Task AcceptLoopAsync(NamedPipeServerStream first, CancellationToken ct)
 		{
-			using (server)
-			while (!ct.IsCancellationRequested)
+			NamedPipeServerStream? server = first;
+			try
 			{
-				try
+				while (!ct.IsCancellationRequested)
 				{
-					await server.WaitForConnectionAsync(ct);
-					await HandleAsync(server, ct);
-				}
-				catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
-				catch (Exception ex) { CpLog.Err("ServicePipeServer: 接続処理エラー", ex); }
-				finally
-				{
-					if (server.IsConnected)
+					bool connected = false;
+					try
 					{
-						// 切断は未読の応答を破棄するため、クライアントが読み切るまで待ってから切る。
-						if (OperatingSystem.IsWindows())
-						{
-							try { server.WaitForPipeDrain(); } catch (Exception) { /* 相手が先に切断済み */ }
-						}
-						server.Disconnect();
+						server ??= CreatePipe();
+						await server.WaitForConnectionAsync(ct);
+						connected = true;
+						await HandleAsync(server, ct);
 					}
+					catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+					catch (IOException ex) when (connected)
+					{
+						// 応答を読まずに切る相手は珍しくない（待ち切れなど）。待受の異常ではない。
+						CpLog.Warn($"ServicePipeServer: 相手が先に切断しました: {ex.Message}");
+					}
+					catch (Exception ex) { CpLog.Err("ServicePipeServer: 接続処理エラー", ex); }
+
+					if (connected && TryDisconnect(server!)) continue;
+
+					// 再利用できないパイプで待つと即座に失敗し続けるため、作り直す。
+					server?.Dispose();
+					server = null;
+					if (!connected && !ct.IsCancellationRequested)
+						await Task.Delay(AcceptRetryDelay, ct).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
 				}
+			}
+			finally { server?.Dispose(); }
+		}
+
+		/// <summary>接続待ちに失敗したとき、次に待ち受けるまでの間隔。失敗が続いても CPU とログを使い切らないための歯止め。</summary>
+		private static readonly TimeSpan AcceptRetryDelay = TimeSpan.FromSeconds(1);
+
+		/// <summary>
+		/// 接続を切り、次の接続を待てる状態へ戻す。相手が先に切った場合（<c>IsConnected</c> は false）も
+		/// <c>Disconnect</c> は必要で、省くと以後の接続待ちがすべて失敗する。
+		/// </summary>
+		private static bool TryDisconnect(NamedPipeServerStream server)
+		{
+			try
+			{
+				// 切断は未読の応答を破棄するため、クライアントが読み切るまで待ってから切る。
+				if (server.IsConnected && OperatingSystem.IsWindows())
+				{
+					try { server.WaitForPipeDrain(); } catch (Exception) { /* 相手が先に切断済み */ }
+				}
+				server.Disconnect();
+				return true;
+			}
+			catch (Exception ex)
+			{
+				CpLog.Warn($"ServicePipeServer: 切断に失敗したため待受を作り直します: {ex.Message}");
+				return false;
 			}
 		}
 

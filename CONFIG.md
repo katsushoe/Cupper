@@ -63,4 +63,4 @@ $ROOT\
 > ⚠️ 隔離実行では `CUPPER_HOME`（または `CUPPER_MAILDB`）も併せて隔離先へ向け、実運用 DB を共有しないこと（DB はバックエンドの単独所有が前提）。
 > **CupperService はパイプ名単位に加えてメールDB ファイル単位でも多重起動を拒否する。** `CUPPER_PIPE_SUFFIX` だけを変えて DB を分けずに起動すると、2 つ目は「同じメールDB を使う CupperService が既に起動しています」で終了コード 1 になる（多重ライタによる DB 破壊を防ぐため）。
 > Windows では受信パイプ名にユーザー SID を付加し、パイプ名と DB パスごとに全セッションで排他する。
-> 2.x の Windows 版は CLI と受信サーバーのデータルートを %LOCALAPPDATA%\Akatsukisoft\Cupper\data に置く。開発用 CUPPER_HOME があれば優先する。トレイの障害ログは %LOCALAPPDATA%\Akatsukisoft\Cupper\logs\tray.log。
+> 2.x の Windows 版は CLI と受信サーバーのデータルートを %LOCALAPPDATA%\Akatsukisoft\Cupper\data に置く。開発用 CUPPER_HOME があれば優先する。トレイの障害ログは %LOCALAPPDATA%\Akatsukisoft\Cupper\logs\tray.log。受信サーバーの警告とエラーは `$ROOT\Storm\Logs\service.log` に残る（起動時に 5 MB を超えていれば `service.log.1` へ退避）。

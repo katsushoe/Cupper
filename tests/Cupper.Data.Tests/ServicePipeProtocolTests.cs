@@ -210,6 +210,29 @@ namespace Cupper.Data.Tests
 			line.Should().BeNull("空行は無応答で接続を閉じる契約のため");
 		}
 
+		[Theory]
+		[InlineData(null)]                    // 接続だけして切る（ping の待ち切れなど）
+		[InlineData("{\"Cmd\":\"ping\"}")]      // 要求を送り、応答を読まずに切る
+		public async Task ClientDisconnectsFirst_ServerStaysUpForNextConnection(string? request)
+		{
+			// 相手が先に切るとパイプは破損状態（IsConnected=false）になる。切断処理を省くと、
+			// 以後の接続待ちが即座に失敗し続け、CPU を使い切ったまま誰も接続できなくなる。
+			for (int i = 0; i < 5; i++)
+			{
+				using (var client = new NamedPipeClientStream(
+					".", CupperPipe.ReceiveServicePipeName, PipeDirection.InOut,
+					PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly))
+				{
+					await client.ConnectAsync(5000);
+					if (request != null)
+						await client.WriteAsync(System.Text.Encoding.UTF8.GetBytes(request + "\n"));
+				}
+
+				var ping = await SendAsync(new PipeRequest { Cmd = "ping" });
+				ping.Ok.Should().BeTrue();
+			}
+		}
+
 		// ───────── stop（応答してからグレースフルに止める） ─────────
 
 		[Fact]
@@ -220,6 +243,30 @@ namespace Cupper.Data.Tests
 
 			var completed = await Task.WhenAny(_stopped.Task, Task.Delay(TimeSpan.FromSeconds(2)));
 			completed.Should().BeSameAs(_stopped.Task, "stop は応答を返してから ~150ms 後に onStop コールバックを呼ぶ契約のため");
+		}
+
+		// ───────── 受信サーバーのログファイル ─────────
+
+		[Fact]
+		public void ServiceLog_WritesWarningsAndErrors_AndRotatesOversizedFileOnRegister()
+		{
+			var path = Path.Combine(ServiceLog.Folder, ServiceLog.FileName);
+			Directory.CreateDirectory(ServiceLog.Folder);
+			File.WriteAllText(path, "old log");
+			CpLog.Init();
+			try
+			{
+				ServiceLog.Register(maxBytes: 3);
+				CpLog.Info("info-line");
+				CpLog.Warn("warn-line");
+				CpLog.Err("error-line");
+				CpLog.Flush();
+
+				File.ReadAllText(path + ".1").Should().Be("old log");
+				File.ReadAllText(path).Should().Contain("warn-line").And.Contain("error-line")
+					.And.NotContain("info-line").And.NotContain("old log");
+			}
+			finally { CpLog.Init(); }
 		}
 
 		// ───────── ヘルパ ─────────
