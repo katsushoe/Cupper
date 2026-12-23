@@ -49,6 +49,7 @@ internal sealed class TrayContext : ApplicationContext
     private readonly ToolStripMenuItem _restart = new("再起動");
     private readonly ToolStripMenuItem _login = new("サインイン時にトレイと CupperStorm を起動");
     private bool _busy;
+    private bool _starting;
     private bool _openAfterRefresh;
 
     internal TrayContext()
@@ -57,7 +58,7 @@ internal sealed class TrayContext : ApplicationContext
         _menu.Items.Add("状態を更新", null, async (_, _) => await RunAsync());
         _menu.Items.Add(new ToolStripSeparator());
         _menu.Items.AddRange(new ToolStripItem[] { _start, _stop, _restart, new ToolStripSeparator(), _login });
-        _menu.Items.Add("トレイのみ終了", null, (_, _) => { if (!_busy) ExitThread(); });
+        _menu.Items.Add("トレイのみ終了", null, (_, _) => { if (!_busy || _starting) ExitThread(); });
         _start.Click += async (_, _) => await RunAsync("起動");
         _stop.Click += async (_, _) => await RunAsync("停止");
         _restart.Click += async (_, _) => await RunAsync("再起動");
@@ -105,7 +106,7 @@ internal sealed class TrayContext : ApplicationContext
                 _icon.ShowBalloonTip(5000, "Cupper", "スタートメニューに CupperAgent が見つかりません。", ToolTipIcon.Warning);
                 return;
             }
-            await StormControl.StartAsync();
+            await StartStormAsync();
             using var process = System.Diagnostics.Process.Start(
                 new System.Diagnostics.ProcessStartInfo(shortcut) { UseShellExecute = true });
         }
@@ -122,25 +123,46 @@ internal sealed class TrayContext : ApplicationContext
             if (action != null)
             {
                 _start.Enabled = _stop.Enabled = _restart.Enabled = false;
-                _status.Text = $"CupperStorm　{action}中";
+                SetStatus($"{action}中");
                 if (action is "停止" or "再起動") await StormControl.StopAsync();
-                if (action is "起動" or "再起動") await StormControl.StartAsync();
+                if (action is "起動" or "再起動") await StartStormAsync();
             }
             var state = await StormControl.StateAsync();
             _start.Enabled = state == StormState.Stopped;
             _stop.Enabled = _restart.Enabled = !_start.Enabled;
             var label = state switch { StormState.Running => "稼働中", StormState.Stopped => "停止中", _ => "応答なし" };
-            _status.Text = $"CupperStorm　{label}";
-            _icon.Text = $"Cupper | {_status.Text}";
+            SetStatus(label);
             _icon.Icon = state == StormState.Unresponsive ? SystemIcons.Warning : _appIcon;
         }
         catch (Exception ex)
         {
-            _status.Text = "CupperStorm　操作失敗";
+            SetStatus("操作失敗");
             if (action != null) NotifyError(ex);
             else Program.Log(ex);
         }
         finally { FinishOperation(); }
+    }
+
+    /// <summary>
+    /// サインイン直後は起動に数分かかることがあるため、Storm が動いている間は待ち続ける。
+    /// Storm が固まっても抜けられるよう、待っている間も「トレイのみ終了」は受け付ける。
+    /// </summary>
+    private async Task StartStormAsync()
+    {
+        SetStatus("起動中");
+        _starting = true;
+        try
+        {
+            await StormControl.StartAsync(Timeout.InfiniteTimeSpan);
+            SetStatus("稼働中");
+        }
+        finally { _starting = false; }
+    }
+
+    private void SetStatus(string label)
+    {
+        _status.Text = $"CupperStorm　{label}";
+        _icon.Text = $"Cupper | {_status.Text}";
     }
 
     private void FinishOperation()

@@ -67,19 +67,30 @@ public static class StormControl
         }
     }
 
-    /// <summary>起動済みなら再利用し、応答を確認してから戻る。</summary>
-    public static async Task StartAsync()
+    /// <summary>
+    /// 起動済みなら再利用し、応答を確認してから戻る。待つ上限は既定で2分。
+    /// <see cref="Timeout.InfiniteTimeSpan"/> を渡すと、Storm が動いている間は待ち続け、途中で終了したときだけ失敗とする。
+    /// </summary>
+    public static async Task StartAsync(TimeSpan? timeout = null)
     {
+        var limit = timeout ?? TimeSpan.FromMinutes(2);
         var state = await StateAsync();
         if (state == StormState.Running) return;
         using var child = state == StormState.Stopped ? Launch() : null;
         var timer = Stopwatch.StartNew();
+        var stoppedCount = 0;
         // 高負荷時の初回初期化を待てるようにし、応答が届き次第戻る。
-        while (timer.Elapsed < TimeSpan.FromMinutes(2))
+        while (limit == Timeout.InfiniteTimeSpan || timer.Elapsed < limit)
         {
             await Task.Delay(300);
-            if (await StateAsync() == StormState.Running) return;
-            if (child?.HasExited == true) throw new IOException($"CupperStorm が終了しました（終了コード {child.ExitCode}）。");
+            state = await StateAsync();
+            if (state == StormState.Running) return;
+            // 起動操作が重なると、後から起動した側だけが二重起動防止で終了する。自分の子が終了しても、
+            // ほかの Storm が起動中なら待ち続ける。待ち受けの切り替わりと区別するため2回続けて確認する。
+            stoppedCount = child?.HasExited != false && state == StormState.Stopped ? stoppedCount + 1 : 0;
+            if (stoppedCount >= 2)
+                throw new IOException(child == null ? "CupperStorm が起動の途中で終了しました。"
+                    : $"CupperStorm が終了しました（終了コード {child.ExitCode}）。");
         }
         throw new TimeoutException("CupperStorm の起動を確認できませんでした。");
     }
