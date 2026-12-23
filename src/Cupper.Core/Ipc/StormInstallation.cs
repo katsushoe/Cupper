@@ -27,6 +27,21 @@ public static class StormInstallation
         return null;
     }
 
+    /// <summary>
+    /// 操作対象の Storm の $ROOT を <see cref="CupperPipe.StormRoot"/> に設定する。
+    /// CUPPER_HOME、なければ見つけた Storm の2つ上。どちらもなければ既定に戻す。
+    /// </summary>
+    public static void SelectRoot()
+    {
+        var root = Environment.GetEnvironmentVariable(CupperHome.RootEnvVar);
+        if (string.IsNullOrWhiteSpace(root)) root = Resolve() is string exe ? RootOf(exe) : null;
+        CupperPipe.StormRoot = root;
+    }
+
+    /// <summary>Storm の実行ファイル（$ROOT/bin/storm）から $ROOT を求める。</summary>
+    public static string RootOf(string stormExe)
+        => Path.GetFullPath(Path.Combine(Path.GetDirectoryName(stormExe)!, "..", ".."));
+
     /// <summary>現在のユーザーを優先して Agent のスタートメニュー項目を探す。</summary>
     public static string? AgentShortcut()
     {

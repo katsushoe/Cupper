@@ -38,15 +38,15 @@ namespace Cupper.Core.Ipc
 		/// Mutex 名には <c>\</c> を含められず（スコープ接頭辞を除く）、パスは <c>:</c> も含むため、
 		/// パス文字列をそのまま名前に使えない。
 		/// </summary>
-		private static string HashPath(string path)
+		internal static string HashPath(string path)
 		{
 			var normalized = (path ?? string.Empty).Trim();
 
-			// 相対パス・`..`・区切り文字の差を吸収し、同じ実ファイルを同じ名前へ寄せる。
+			// 相対パス・`..`・区切り文字（末尾の有無を含む）の差を吸収し、同じ実ファイルを同じ名前へ寄せる。
 			// 不正なパスでも起動を止めてはならないため、失敗時は生の文字列を識別子に使う。
 			try
 			{
-				if (normalized.Length > 0) normalized = Path.GetFullPath(normalized);
+				if (normalized.Length > 0) normalized = Path.TrimEndingDirectorySeparator(Path.GetFullPath(normalized));
 			}
 			catch (Exception)
 			{

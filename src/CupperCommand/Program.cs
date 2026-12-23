@@ -56,6 +56,9 @@ namespace CupperCommand
 
 			var cmd = args[0].Trim().ToLowerInvariant();
 
+			// 操作対象の CupperStorm を決める（パイプ名は配置先ごとに異なる）
+			StormInstallation.SelectRoot();
+
 			// CupperStorm のプロセス制御
 			if (cmd == "start")  return await StartBackendAsync();
 			if (cmd == "stop")   return await StopBackendAsync();
@@ -83,7 +86,7 @@ namespace CupperCommand
 			{
 				var storm = StormInstallation.Resolve();
 				if (storm != null)
-					Cupper.Core.CupperHome.SetRoot(Path.GetFullPath(Path.Combine(Path.GetDirectoryName(storm)!, "..", "..")));
+					Cupper.Core.CupperHome.SetRoot(StormInstallation.RootOf(storm));
 				else if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("CUPPER_HOME")))
 					throw new InvalidOperationException("対象の DB と鍵を特定するため CUPPER_HOME を設定してください。");
 			}
@@ -270,7 +273,7 @@ namespace CupperCommand
 
 		private static async Task<PipeResponse> SendAsync(PipeRequest request, int connectTimeoutMs, string? pipeName = null)
 		{
-			// 既定は CupperStorm のコマンドパイプ。CUPPER_PIPE_SUFFIX（隔離実行用）を反映するため実行時に解決する。
+			// 既定は CupperStorm のコマンドパイプ。配置先と CUPPER_PIPE_SUFFIX（隔離実行用）を反映するため実行時に解決する。
 			pipeName ??= CupperPipe.StormCommandPipeName;
 
 			// CurrentUserOnly: 別ユーザーが同名パイプを立てた場合（なりすまし）に接続を拒否する。

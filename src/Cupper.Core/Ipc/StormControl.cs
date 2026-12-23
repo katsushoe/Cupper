@@ -46,11 +46,25 @@ public static class StormControl
         // 列挙はパイプに接続しないため、待ち受けを消費しない。
         if (OperatingSystem.IsWindows() && Directory.EnumerateFiles(@"\\.\pipe\")
             .Any(p => p.EndsWith(@"\" + CupperPipe.StormCommandPipeName, StringComparison.OrdinalIgnoreCase))) return true;
-        if (CupperPipe.StormCommandPipeName != CupperPipe.StormCommandPipe) return false;
+        if (CupperPipe.HasSuffix) return false;
         using var self = Process.GetCurrentProcess();
         var processes = Process.GetProcessesByName("CupperStorm");
-        try { return processes.Any(p => !p.HasExited && p.SessionId == self.SessionId); }
+        try { return processes.Any(p => IsTarget(p, self.SessionId)); }
         finally { foreach (var process in processes) process.Dispose(); }
+    }
+
+    /// <summary>操作対象の配置先で動く Storm か。別の配置先は数えず、パスを読めなければ二重起動を避けるため対象とみなす。</summary>
+    private static bool IsTarget(Process process, int sessionId)
+    {
+        try
+        {
+            if (process.SessionId != sessionId || process.HasExited) return false;
+            var exe = process.MainModule?.FileName;
+            return exe == null || CupperSingleInstance.HashPath(StormInstallation.RootOf(exe))
+                == CupperSingleInstance.HashPath(CupperPipe.StormRoot);
+        }
+        catch (InvalidOperationException) { return false; } // 確認中に終了した
+        catch (System.ComponentModel.Win32Exception) { return true; }
     }
 
     /// <summary>接続できない場合は同じセッションの起動中プロセスも確認する。</summary>

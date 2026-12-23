@@ -57,11 +57,13 @@ $ROOT\
 | :-- | :-- | :-- |
 | `CUPPER_HOME` | `$ROOT` を絶対パスで上書きする（`Cupper.Core.CupperHome`）。解決順は (1) コードによる明示指定（テスト用）→ (2) 本変数 → (3) 実行ファイル相対 → (4) 実行ディレクトリ | 実行ファイル位置から相対で決定 |
 | `CUPPER_MAILDB` | メールDB ファイルのパスを絶対パスで上書きする（`Cupper.Data.MailDbConnection`）。DB 切り替えは再起動方式（起動中の切り替えは不可） | `$ROOT\DB\cupper_mail.db` |
-| `CUPPER_PIPE_SUFFIX` | 名前付きパイプ名に「`.サフィックス`」を付与する（`Cupper.Core.Ipc.CupperPipe`。例: `smoke1` → `cupper.storm.cmd.smoke1`）。実運用の CupperStorm と衝突しない隔離ペア（CupperStorm＋CLI）の起動用 | 既定パイプ名（`cupper.storm.cmd`） |
+| `CUPPER_PIPE_SUFFIX` | 名前付きパイプ名に「`.サフィックス`」を付与する（`Cupper.Core.Ipc.CupperPipe`。例: `smoke1` → `cupper.storm.cmd.smoke1`）。実運用の CupperStorm と衝突しない隔離ペア（CupperStorm＋CLI）の起動用 | 配置先ごとの名前（`cupper.storm.cmd.<$ROOT のハッシュ>`） |
 
 > ⚠️ `CUPPER_PIPE_SUFFIX` は**接続する側（`cupper` CLI）と待ち受ける側（CupperStorm）の両方に同じ値**を設定すること。片側だけに設定すると CLI がサービスに接続できない。
 > ⚠️ 隔離実行では `CUPPER_HOME`（または `CUPPER_MAILDB`）も併せて隔離先へ向け、実運用 DB を共有しないこと（DB はバックエンドの単独所有が前提）。
-> トレイと CLI は cupper.storm.cmd の status / stop を共有。隔離用サフィックスは対応する Storm でのみ使用する。
+> 未設定時のパイプ名は CupperStorm の `$ROOT` から決まり、別の配置先（Standard と Free など）の CupperStorm には接続しない。トレイと CLI は `CUPPER_HOME`、なければ見つけた `CupperStorm.exe` の2つ上のフォルダーを `$ROOT` とする。
+> 固定名 `cupper.storm.cmd` で待ち受ける旧版の CupperStorm（0.3.0.1 以前）には接続できない。更新の前に旧版のトレイまたは CLI で停止し、CupperStorm・CupperAgent・トレイ・CLI を同時に更新する。
+> トレイと CLI は同じパイプの status / stop を共有。隔離用サフィックスは対応する Storm でのみ使用する。
 > 接続は Windows の CurrentUserOnly を使う。
 > トレイの障害ログは %LOCALAPPDATA%\Akatsukisoft\Cupper\logs\tray.log。
 > 旧 2.x の Windows 版は CLI と受信サーバーのデータルートを %LOCALAPPDATA%\Akatsukisoft\Cupper\data に置く。開発用 CUPPER_HOME があれば優先する。旧受信サーバーの警告とエラーは `$ROOT\Storm\Logs\service.log` に残る（起動時に 5 MB を超えていれば `service.log.1` へ退避）。

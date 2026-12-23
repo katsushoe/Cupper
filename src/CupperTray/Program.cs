@@ -14,7 +14,7 @@ internal static class Program
             Application.ThreadException += (_, e) => Log(e.Exception);
             AppDomain.CurrentDomain.UnhandledException += (_, e) => Log((Exception)e.ExceptionObject);
             TaskScheduler.UnobservedTaskException += (_, e) => { Log(e.Exception); e.SetObserved(); };
-            using var guard = new Mutex(false, CupperSingleInstance.ForPipe(CupperPipe.StormCommandPipeName + ".tray"), out var first);
+            using var guard = new Mutex(false, CupperSingleInstance.ForPipe(CupperPipe.TrayGuardName), out var first);
             if (!first) return;
             using var tray = new TrayContext();
             Application.Run(tray);
@@ -106,6 +106,7 @@ internal sealed class TrayContext : ApplicationContext
                 _icon.ShowBalloonTip(5000, "Cupper", "スタートメニューに CupperAgent が見つかりません。", ToolTipIcon.Warning);
                 return;
             }
+            StormInstallation.SelectRoot();
             await StartStormAsync();
             using var process = System.Diagnostics.Process.Start(
                 new System.Diagnostics.ProcessStartInfo(shortcut) { UseShellExecute = true });
@@ -120,6 +121,8 @@ internal sealed class TrayContext : ApplicationContext
         _busy = true;
         try
         {
+            // トレイの起動後に Agent が導入・移動されても追従する。
+            StormInstallation.SelectRoot();
             if (action != null)
             {
                 _start.Enabled = _stop.Enabled = _restart.Enabled = false;
