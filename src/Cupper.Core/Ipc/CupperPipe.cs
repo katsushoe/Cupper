@@ -13,20 +13,20 @@ namespace Cupper.Core.Ipc
 		/// <summary>CupperStorm のコマンド受信パイプ基本名（既定・Pro と共有の契約値）。</summary>
 		public const string StormCommandPipe = "cupper.storm.cmd";
 
-		/// <summary>CupperService（バックグラウンド受信常駐）のコマンド受信パイプ基本名（既定・Pro と共有の契約値）。</summary>
+		/// <summary>旧 2.x の CupperService のコマンド受信パイプ基本名。更新時に旧版を停止するインストーラーとの契約値として残す。</summary>
 		public const string ReceiveServicePipe = "cupper.service.cmd";
 
 		/// <summary>
 		/// パイプ名サフィックスの環境変数名。設定時は「基本名.サフィックス」を使用する。
 		/// 稼働中の実運用プロセス（CupperStorm 等）と衝突させずに、隔離環境で
-		/// CupperService＋CLI を起動する用途（開発・スモークテスト）。未設定なら既定名のまま。
+		/// CupperStorm＋CLI を起動する用途（開発・スモークテスト）。未設定なら既定名のまま。
 		/// </summary>
 		public const string PipeSuffixEnvVar = "CUPPER_PIPE_SUFFIX";
 
 		/// <summary>CupperStorm コマンドパイプの解決名（<see cref="PipeSuffixEnvVar"/> を反映）。</summary>
 		public static string StormCommandPipeName => WithSuffix(StormCommandPipe);
 
-		/// <summary>CupperService コマンドパイプの解決名（<see cref="PipeSuffixEnvVar"/> を反映）。</summary>
+		/// <summary>旧 CupperService コマンドパイプの解決名（<see cref="PipeSuffixEnvVar"/> を反映）。</summary>
 		public static string ReceiveServicePipeName => WithSuffix(UserPipe());
 
 		private static string UserPipe()

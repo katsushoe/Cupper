@@ -18,7 +18,8 @@ if ($tables -contains 'ServiceInstall' -or $tables -contains 'ServiceControl') {
 if (Read-MsiColumn "SELECT ``Value`` FROM ``Property`` WHERE ``Property``='ALLUSERS'") { throw 'Unexpected machine scope' }
 if (!(Read-MsiColumn 'SELECT `Target` FROM `Shortcut`' | Where-Object { $_ -like '*CupperTray.exe' })) { throw 'No tray shortcut' }
 if ($vendor -ne 'Akatsukisoft' -or !$version -or $db.SummaryInformation(0).Property(7) -notlike 'x64*') { throw 'Package metadata' }
-foreach ($name in 'CupperService.exe','cupper.exe','e_sqlite3.dll','CupperTray.exe') {
+if ($files -contains 'CupperService.exe') { throw 'Obsolete CupperService included' }
+foreach ($name in 'cupper.exe','e_sqlite3.dll','CupperTray.exe') {
     if ($files -notcontains $name) { throw "Missing $name" }
 }
 if ($files -match '\.(db|dat|dpapi|log|pdb|ini|config)$|^appsettings') { throw 'Unexpected payload' }

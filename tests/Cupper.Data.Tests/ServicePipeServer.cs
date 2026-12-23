@@ -10,119 +10,9 @@ using Cupper.App;
 using Cupper.Core;
 using Cupper.Core.Ipc;
 
-namespace CupperService
+// 旧クライアントとの通信契約を検証するテスト専用サーバー。
+namespace Cupper.App
 {
-	/// <summary>
-	/// バックグラウンド受信を常駐ホストする OSS サービス。
-	/// 起動で全アカウントの定期受信を開始し、名前付きパイプ（<c>cupper.service.cmd</c>）で
-	/// ping / stop / status / tasks を受け付ける（cupper receive start/stop/status・tasks list の実体）。
-	/// </summary>
-	internal static class Program
-	{
-		private static async Task<int> Main(string[] args)
-		{
-			AppDomain.CurrentDomain.UnhandledException += (_, e) => Report((Exception)e.ExceptionObject);
-			TaskScheduler.UnobservedTaskException += (_, e) => { Report(e.Exception); e.SetObserved(); };
-			try
-			{
-				CupperHome.SetUserRoot(2);
-				if (args.Length != 0) return 2;
-				var stop = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-				await using var runtime = new ServiceRuntime();
-				await runtime.StartAsync(() => stop.TrySetResult());
-				await stop.Task;
-				return 0;
-			}
-			catch (Exception ex) { Report(ex); return 1; }
-		}
-
-		internal static void Report(Exception ex)
-		{
-			CpLog.Err("CupperService: 実行エラー", ex);
-			Console.Error.WriteLine(JsonSerializer.Serialize(new { error = ex.GetType().Name, message = ex.Message }));
-		}
-	}
-
-	/// <summary>ユーザー権限での受信処理と排他ハンドル。</summary>
-	internal sealed class ServiceRuntime : IAsyncDisposable
-	{
-		private Mutex? _pipeLock, _dbLock;
-		private ServicePipeServer? _server;
-		private CupperFacade? _facade;
-
-		private static Mutex Reserve(string name)
-		{
-			// ハンドルの生存期間で排他し、非同期処理のスレッド移動に依存しない。
-			var handle = new Mutex(false, name, out bool created);
-			if (created) return handle;
-			handle.Dispose();
-			throw new InvalidOperationException("同じパイプまたはメールDBを使用中です。");
-		}
-
-		internal async Task StartAsync(Action stop)
-		{
-			CpLog.Init();
-			ServiceLog.Register();
-			CpLog.Buffered = false;
-			_pipeLock = Reserve(CupperSingleInstance.ForPipe(CupperPipe.ReceiveServicePipeName));
-			_dbLock = Reserve(CupperSingleInstance.ForMailDb(Cupper.Data.MailDbConnection.MailDbFilePath));
-			CryptoUtil.Init(Path.Combine(CupperHome.For(CupperHome.Storm), "dat", "key.dat"));
-			Cupper.Data.MailDbSchema.Initialize();
-			_facade = Composition.Create();
-			CliData.App = _facade;
-			await ResumeAsync();
-			_server = new ServicePipeServer(_facade, stop);
-			_server.Start();
-			CpLog.Info("CupperService: 受信と待受を開始しました。");
-		}
-
-		internal Task PauseAsync() => _facade!.StopBackgroundReceiveAsync();
-		internal Task ResumeAsync() => _facade!.StartBackgroundReceiveAsync();
-
-		public async ValueTask DisposeAsync()
-		{
-			try
-			{
-				if (_server != null) await _server.ShutdownAsync();
-				if (_facade != null) await PauseAsync();
-			}
-			finally
-			{
-				_dbLock?.Dispose();
-				_pipeLock?.Dispose();
-			}
-		}
-	}
-
-	/// <summary>
-	/// 受信サーバーのログファイル（<c>$ROOT\Storm\Logs\service.log</c>）。画面を持たないため、
-	/// 登録しないと警告・エラーがどこにも残らない。
-	/// </summary>
-	internal static class ServiceLog
-	{
-		internal const string FileName = "service.log";
-		private const long MaxBytes = 5L * 1024 * 1024;
-
-		internal static string Folder => Path.Combine(CupperHome.For(CupperHome.Storm), "Logs");
-
-		/// <summary>警告とエラーをファイルへ残す。起動時に上限を超えていれば1世代だけ退避する。</summary>
-		internal static void Register(long maxBytes = MaxBytes)
-		{
-			var file = new FileInfo(Path.Combine(Folder, FileName));
-			try
-			{
-				if (file.Exists && file.Length > maxBytes)
-					file.MoveTo(file.FullName + ".1", overwrite: true);
-			}
-			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-			{
-				// 退避できなくても受信は始める。ログは既存ファイルへ追記される。
-				CpLog.Warn($"CupperService: ログの退避に失敗しました: {ex.Message}");
-			}
-			CpLog.AddLogger(new FileLogger(Folder, FileName), "WE");
-		}
-	}
-
 	/// <summary>名前付きパイプでサービス制御コマンド（ping/stop/status/tasks）を受け付ける。</summary>
 	internal sealed class ServicePipeServer
 	{
@@ -152,7 +42,7 @@ namespace CupperService
 
 		private NamedPipeServerStream CreatePipe()
 		{
-			return new NamedPipeServerStream(CupperPipe.ReceiveServicePipeName, PipeDirection.InOut,
+			return new NamedPipeServerStream(CupperPipe.StormCommandPipeName, PipeDirection.InOut,
 				1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
 		}
 
@@ -281,7 +171,7 @@ namespace CupperService
 					var (statuses, errors) = _facade.GetReceiveStatus();
 					return PipeResponse.Success(new
 					{
-						app = "CupperService",
+						app = "CupperStorm",
 						receiving = _facade.IsReceiving,
 						pid = Environment.ProcessId,
 						version = Version,

@@ -20,7 +20,7 @@
 | パス | Git管理 | 用途 |
 | :--- | :--- | :--- |
 | `.` | Yes | リポジトリルート。入口ドキュメント、公開ドキュメント、`Cupper.sln` を置く。 |
-| `src/` | Yes | ソースコード。`Cupper.Core` / `Cupper.Data` / `Cupper.Http` / `Cupper.Mail` / `Cupper.App` / `CupperCommand` / `CupperService` / `CupperTray` の8プロジェクト。 |
+| `src/` | Yes | ソースコード。`Cupper.Core` / `Cupper.Data` / `Cupper.Http` / `Cupper.Mail` / `Cupper.App` / `CupperCommand` / `CupperTray` の7プロジェクト。 |
 | `installer/` | Yes | ユーザー別 MSI の WiX 定義、発行と検証スクリプト。 |
 | `tests/` | Yes | テストプロジェクト。`Cupper.Data.Tests`。 |
 | `.local/` | No | Git管理外の内部ドキュメント（製品方針、仕様、進捗、計画、シナリオ）を置く。 |

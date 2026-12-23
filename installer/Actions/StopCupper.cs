@@ -27,7 +27,11 @@ namespace CupperActions
                 var root = Path.GetFullPath(session["INSTALLFOLDER"]).TrimEnd('\\') + "\\";
 
                 // The tray goes first so that it cannot start the receiver again. It owns no data.
-                foreach (var tray in Find("CupperTray", root)) Kill(session, tray);
+                var trays = Find("CupperTray", root);
+                if (trays.Length > 0) session["CUPPER_RESTART"] = "1";
+                foreach (var tray in trays) Kill(session, tray);
+
+                // Only 2.x upgrades have an in-package receiver. Never stop external Storm.
 
                 var servers = Find("CupperService", root);
                 if (servers.Length == 0) return ActionResult.Success;

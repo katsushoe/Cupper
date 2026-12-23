@@ -12,7 +12,6 @@ using Cupper.Core.Tasks;
 using Cupper.Data;
 using Cupper.Mail.Services;
 using Cupper.Mail.Services.Smtp;
-using CupperService;
 using FluentAssertions;
 using Microsoft.Data.Sqlite;
 using NSubstitute;
@@ -21,12 +20,11 @@ using Xunit;
 namespace Cupper.Data.Tests
 {
 	/// <summary>
-	/// <see cref="CupperService.ServicePipeServer"/>（名前付きパイプの要求受付）の検証（Phase 3 テスト拡充・最終弾）。
+	/// <see cref="Cupper.App.ServicePipeServer"/>（名前付きパイプの要求受付）の検証（Phase 3 テスト拡充・最終弾）。
 	///
 	/// 方式②（本番コードは変えず、テスト側で実物を組み立てる。<c>MailReceiveOutcomeTests</c> と同じ方式）。
-	/// <c>CupperService</c> は Exe プロジェクトのため <c>InternalsVisibleTo</c>（<c>AssemblyInfo.cs</c>）を追加し、
 	/// <see cref="ServicePipeServer"/> と <c>CliData</c> を直接扱う。実運用と衝突しないよう
-	/// <see cref="CupperPipe.PipeSuffixEnvVar"/> でテスト専用のパイプ名に隔離する（本番の CupperService が
+	/// <see cref="CupperPipe.PipeSuffixEnvVar"/> でテスト専用のパイプ名に隔離する（本番の CupperStorm が
 	/// 稼働中でも影響しない・与えない）。POP3/IMAP/SMTP は実通信をしないため NSubstitute の代役、
 	/// DB 層は一時 SQLite 上の実サービスで組み立てる。ネットワークには一切出ない。
 	/// </summary>
@@ -37,6 +35,7 @@ namespace Cupper.Data.Tests
 		private DbWriterProcessor _dbWriter = null!;
 		private PooledProcessorMap<string, DbReaderProcessor> _dbReaderPool = null!;
 		private ServicePipeServer _server = null!;
+		private Cupper.App.AccountManager _accounts = null!;
 		private TaskCompletionSource _stopped = null!;
 
 		public Task InitializeAsync()
@@ -46,7 +45,7 @@ namespace Cupper.Data.Tests
 			MailDbSchema.Initialize();
 			CryptoUtil.Init(Path.Combine(_root, "key.dat"));
 
-			// 実運用の CupperService（既定パイプ名）と衝突させない。テストごとに一意なサフィックス。
+			// 実運用の CupperStorm（既定パイプ名）と衝突させない。テストごとに一意なサフィックス。
 			_originalSuffix = Environment.GetEnvironmentVariable(CupperPipe.PipeSuffixEnvVar);
 			Environment.SetEnvironmentVariable(CupperPipe.PipeSuffixEnvVar, "test-" + Guid.NewGuid().ToString("N").Substring(0, 8));
 
@@ -86,6 +85,7 @@ namespace Cupper.Data.Tests
 				dbSyncLog, smtp, smtpSender);
 
 			CliData.App = facade;
+			_accounts = accountManager;
 
 			_stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 			_server = new ServicePipeServer(facade, () => _stopped.TrySetResult());
@@ -116,6 +116,67 @@ namespace Cupper.Data.Tests
 		}
 
 		// ───────── 組み込みコマンド（ping/status/tasks） ─────────
+
+		[Fact]
+		public void RemoteOutcome_RefreshesAgentWithoutStartingReaders()
+		{
+			var saved = 0;
+			var outcomes = 0;
+			_accounts.MailLoadingFinised += (_, e) => saved += e.Total;
+			_accounts.ReceiveOutcome += (_, _) => outcomes++;
+			var item = new Cupper.Mail.Events.MailReceiveOutcomeEventArg(
+				"sample", Cupper.Mail.Constants.EnumReceiveResult.Success, null, 3) { TaskId = "abc" };
+			var json = System.Text.Json.JsonSerializer.Serialize(item);
+			_accounts.ApplyRemoteOutcome(System.Text.Json.JsonSerializer.Deserialize<Cupper.Mail.Events.MailReceiveOutcomeEventArg>(json)!);
+			_accounts.ApplyRemoteOutcome(new Cupper.Mail.Events.MailReceiveOutcomeEventArg(
+				"sample", Cupper.Mail.Constants.EnumReceiveResult.Failed, "failure", 0));
+			saved.Should().Be(3);
+			outcomes.Should().Be(2);
+			_accounts.IsReceiving.Should().BeFalse();
+		}
+
+		[Fact]
+		public async Task StormControl_RunningHost_ReusesPipeAndLeavesItRunning()
+		{
+			// 判定を誤っても、この PC に導入済みの Storm を起動しない（空の CUPPER_HOME では見つからない）。
+			var home = Environment.GetEnvironmentVariable(CupperHome.RootEnvVar);
+			Environment.SetEnvironmentVariable(CupperHome.RootEnvVar, _root);
+			try
+			{
+				// 高負荷では一時的に Unresponsive になり得る。稼働中を Stopped と判定しないことが契約。
+				(await StormControl.StateAsync()).Should().NotBe(StormState.Stopped);
+				await StormControl.StartAsync();
+				_stopped.Task.IsCompleted.Should().BeFalse();
+				(await StormControl.StateAsync()).Should().NotBe(StormState.Stopped);
+			}
+			finally { Environment.SetEnvironmentVariable(CupperHome.RootEnvVar, home); }
+		}
+
+		[Fact]
+		public async Task StormControl_BusyHost_IsUnresponsiveNotStopped()
+		{
+			// 唯一の待ち受けを別の接続が占有し、次の接続が時間切れになる状況。
+			using var busy = new NamedPipeClientStream(
+				".", CupperPipe.StormCommandPipeName, PipeDirection.InOut,
+				PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+			await busy.ConnectAsync(10000);
+
+			(await StormControl.StateAsync()).Should().Be(StormState.Unresponsive);
+		}
+
+		[Fact]
+		public async Task StormControl_NoHost_ReportsStoppedAndStopIsNoOp()
+		{
+			var suffix = Environment.GetEnvironmentVariable(CupperPipe.PipeSuffixEnvVar);
+			Environment.SetEnvironmentVariable(CupperPipe.PipeSuffixEnvVar, "none-" + Guid.NewGuid().ToString("N"));
+			try
+			{
+				(await StormControl.StateAsync()).Should().Be(StormState.Stopped);
+				await StormControl.StopAsync();
+				_stopped.Task.IsCompleted.Should().BeFalse();
+			}
+			finally { Environment.SetEnvironmentVariable(CupperPipe.PipeSuffixEnvVar, suffix); }
+		}
 
 		[Fact]
 		public async Task Ping_ReturnsPongVersionAndPid()
@@ -220,7 +281,7 @@ namespace Cupper.Data.Tests
 			for (int i = 0; i < 5; i++)
 			{
 				using (var client = new NamedPipeClientStream(
-					".", CupperPipe.ReceiveServicePipeName, PipeDirection.InOut,
+					".", CupperPipe.StormCommandPipeName, PipeDirection.InOut,
 					PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly))
 				{
 					await client.ConnectAsync(5000);
@@ -247,28 +308,6 @@ namespace Cupper.Data.Tests
 
 		// ───────── 受信サーバーのログファイル ─────────
 
-		[Fact]
-		public void ServiceLog_WritesWarningsAndErrors_AndRotatesOversizedFileOnRegister()
-		{
-			var path = Path.Combine(ServiceLog.Folder, ServiceLog.FileName);
-			Directory.CreateDirectory(ServiceLog.Folder);
-			File.WriteAllText(path, "old log");
-			CpLog.Init();
-			try
-			{
-				ServiceLog.Register(maxBytes: 3);
-				CpLog.Info("info-line");
-				CpLog.Warn("warn-line");
-				CpLog.Err("error-line");
-				CpLog.Flush();
-
-				File.ReadAllText(path + ".1").Should().Be("old log");
-				File.ReadAllText(path).Should().Contain("warn-line").And.Contain("error-line")
-					.And.NotContain("info-line").And.NotContain("old log");
-			}
-			finally { CpLog.Init(); }
-		}
-
 		// ───────── ヘルパ ─────────
 
 		private static async Task<PipeResponse> SendAsync(PipeRequest request, int connectTimeoutMs = 5000)
@@ -283,7 +322,7 @@ namespace Cupper.Data.Tests
 		private static async Task<string?> SendRawLineAsync(string rawLine, int connectTimeoutMs = 5000)
 		{
 			using var client = new NamedPipeClientStream(
-				".", CupperPipe.ReceiveServicePipeName, PipeDirection.InOut,
+				".", CupperPipe.StormCommandPipeName, PipeDirection.InOut,
 				PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
 			await client.ConnectAsync(connectTimeoutMs);
 

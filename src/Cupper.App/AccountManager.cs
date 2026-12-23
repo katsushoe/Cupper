@@ -74,6 +74,18 @@ namespace Cupper.App
 		/// </summary>
 		public event EventHandler<MailReceiveOutcomeEventArg> ReceiveOutcome = delegate { };
 
+		/// <summary>常駐プロセスから届いた受信結果を画面の購読者へ通知する。受信タスクは作らない。</summary>
+		public void ApplyRemoteOutcome(MailReceiveOutcomeEventArg outcome)
+		{
+			lock (_errLock) { _taskIdByName[outcome.Account] = outcome.TaskId; }
+			if (outcome.Result == Constants.EnumReceiveResult.Success)
+			{
+				RecordStatus(outcome.Account, st => { st.Current = st.Total = outcome.SavedCount; st.Done = true; st.Failed = false; });
+				MailLoadingFinised(this, new MailLoadingFinishedEventArg(outcome.Account, outcome.SavedCount) { TaskId = outcome.TaskId });
+			}
+			OnReceiveOutcome(this, outcome);
+		}
+
 		public bool IsLoaded { get; private set; } = false;
 
 		public IReadOnlyList<AccountDTO> Accounts

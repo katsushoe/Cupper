@@ -8,7 +8,7 @@ namespace Cupper.Data
 	/// <summary>
 	/// メールDB（cupper_mail.db）のスキーマ初期化・マイグレーション。
 	/// 配置先は <see cref="MailDbConnection.MailDbFilePath"/>（<c>$ROOT\DB</c>）。
-	/// CupperService 起動時に一度だけ <see cref="Initialize"/> を呼び、DB ファイル/テーブルが
+	/// CupperStorm 起動時に一度だけ <see cref="Initialize"/> を呼び、DB ファイル/テーブルが
 	/// 無ければ作成・既存 DB には不足カラムを追加する（OSS 単体で新規 DB を作成可能にする）。
 	/// </summary>
 	public static class MailDbSchema

@@ -2,13 +2,13 @@
 $root = Split-Path $PSScriptRoot
 $out = Join-Path $PSScriptRoot 'bin'
 $stage = Join-Path $out ([guid]::NewGuid().ToString('N'))
-foreach ($project in 'CupperService','CupperCommand','CupperTray') {
-    $target = if ($project -eq 'CupperService') { 'service' } elseif ($project -eq 'CupperTray') { 'tray' } else { 'cli' }
+foreach ($project in 'CupperCommand','CupperTray') {
+    $target = if ($project -eq 'CupperTray') { 'tray' } else { 'cli' }
     $path = Join-Path $root "src\$project\$project.csproj"
     dotnet publish $path -c Release -r win-x64 --self-contained false -o "$stage\$target" -p:DebugType=None -p:DebugSymbols=false --disable-build-servers
     if ($LASTEXITCODE) { throw "publish failed: $project" }
 }
-$version = (Get-Item "$stage\service\CupperService.exe").VersionInfo.FileVersion
+$version = (Get-Item "$stage\tray\CupperTray.exe").VersionInfo.FileVersion
 if ((Get-Item "$stage\cli\cupper.exe").VersionInfo.FileVersion -ne $version) { throw 'Version mismatch' }
 dotnet build "$PSScriptRoot\Actions\CupperActions.csproj" -c Release -o "$stage\actions" --disable-build-servers
 if ($LASTEXITCODE) { throw 'custom action build failed' }

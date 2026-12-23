@@ -14,7 +14,7 @@ internal static class Program
             Application.ThreadException += (_, e) => Log(e.Exception);
             AppDomain.CurrentDomain.UnhandledException += (_, e) => Log((Exception)e.ExceptionObject);
             TaskScheduler.UnobservedTaskException += (_, e) => { Log(e.Exception); e.SetObserved(); };
-            using var guard = new Mutex(false, CupperSingleInstance.ForPipe(CupperPipe.ReceiveServicePipeName + ".tray"), out var first);
+            using var guard = new Mutex(false, CupperSingleInstance.ForPipe(CupperPipe.StormCommandPipeName + ".tray"), out var first);
             if (!first) return;
             using var tray = new TrayContext();
             Application.Run(tray);
@@ -40,14 +40,16 @@ internal sealed class TrayContext : ApplicationContext
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private readonly ContextMenuStrip _menu = new();
     private readonly NotifyIcon _icon = new();
+    private readonly Icon _appIcon = Icon.ExtractIcon(Application.ExecutablePath, 0, SystemInformation.SmallIconSize.Width)
+        ?? throw new InvalidOperationException("Cupper のアイコンを読み込めません。");
     private readonly System.Windows.Forms.Timer _timer = new() { Interval = 10000 };
-    private readonly ToolStripMenuItem _status = new("メール受信サーバー　確認中") { Enabled = false };
+    private readonly ToolStripMenuItem _status = new("CupperStorm　確認中") { Enabled = false };
     private readonly ToolStripMenuItem _start = new("起動");
     private readonly ToolStripMenuItem _stop = new("停止");
     private readonly ToolStripMenuItem _restart = new("再起動");
-    private readonly ToolStripMenuItem _login = new("サインイン時にトレイと受信サーバーを起動");
+    private readonly ToolStripMenuItem _login = new("サインイン時にトレイと CupperStorm を起動");
     private bool _busy;
-    private static string Server => Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "service", "CupperService.exe"));
+    private bool _openAfterRefresh;
 
     internal TrayContext()
     {
@@ -71,13 +73,44 @@ internal sealed class TrayContext : ApplicationContext
             }
             catch (Exception ex) { NotifyError(ex); }
         };
-        _icon.Icon = SystemIcons.Application;
+        _icon.Icon = _appIcon;
         _icon.Text = "Cupper";
         _icon.ContextMenuStrip = _menu;
+        _icon.MouseDoubleClick += OpenAgent;
         _icon.Visible = true;
         _timer.Tick += async (_, _) => await RunAsync();
         _timer.Start();
         _ = RunAsync("起動");
+    }
+
+    private void OpenAgent(object? sender, MouseEventArgs e)
+    {
+        if (e.Button == MouseButtons.Left) LaunchAgent();
+    }
+
+    private async void LaunchAgent()
+    {
+        if (_busy)
+        {
+            _openAfterRefresh = true;
+            return;
+        }
+
+        try
+        {
+            _busy = true;
+            var shortcut = StormInstallation.AgentShortcut();
+            if (shortcut == null)
+            {
+                _icon.ShowBalloonTip(5000, "Cupper", "スタートメニューに CupperAgent が見つかりません。", ToolTipIcon.Warning);
+                return;
+            }
+            await StormControl.StartAsync();
+            using var process = System.Diagnostics.Process.Start(
+                new System.Diagnostics.ProcessStartInfo(shortcut) { UseShellExecute = true });
+        }
+        catch (Exception ex) { NotifyError(ex); }
+        finally { FinishOperation(); }
     }
 
     private async Task RunAsync(string? action = null)
@@ -89,31 +122,39 @@ internal sealed class TrayContext : ApplicationContext
             if (action != null)
             {
                 _start.Enabled = _stop.Enabled = _restart.Enabled = false;
-                _status.Text = $"メール受信サーバー　{action}中";
-                if (action is "停止" or "再起動") await Receiver.StopAsync();
-                if (action is "起動" or "再起動") await Receiver.StartAsync(Server);
+                _status.Text = $"CupperStorm　{action}中";
+                if (action is "停止" or "再起動") await StormControl.StopAsync();
+                if (action is "起動" or "再起動") await StormControl.StartAsync();
             }
-            var state = await Receiver.StateAsync();
-            _start.Enabled = state == ReceiverState.Stopped;
+            var state = await StormControl.StateAsync();
+            _start.Enabled = state == StormState.Stopped;
             _stop.Enabled = _restart.Enabled = !_start.Enabled;
-            var label = state switch { ReceiverState.Running => "稼働中", ReceiverState.Stopped => "停止中", _ => "応答なし" };
-            _status.Text = $"メール受信サーバー　{label}";
+            var label = state switch { StormState.Running => "稼働中", StormState.Stopped => "停止中", _ => "応答なし" };
+            _status.Text = $"CupperStorm　{label}";
             _icon.Text = $"Cupper | {_status.Text}";
-            _icon.Icon = state == ReceiverState.Unresponsive ? SystemIcons.Warning : SystemIcons.Application;
+            _icon.Icon = state == StormState.Unresponsive ? SystemIcons.Warning : _appIcon;
         }
         catch (Exception ex)
         {
-            _status.Text = "メール受信サーバー　操作失敗";
+            _status.Text = "CupperStorm　操作失敗";
             if (action != null) NotifyError(ex);
             else Program.Log(ex);
         }
-        finally { _busy = false; }
+        finally { FinishOperation(); }
+    }
+
+    private void FinishOperation()
+    {
+        _busy = false;
+        if (!_openAfterRefresh) return;
+        _openAfterRefresh = false;
+        LaunchAgent();
     }
 
     private void NotifyError(Exception ex)
     {
         Program.Log(ex);
-        _icon.ShowBalloonTip(5000, "Cupper", "操作に失敗しました。tray.log を確認してください。", ToolTipIcon.Error);
+        _icon.ShowBalloonTip(5000, "Cupper", ex is FileNotFoundException ? "CupperStorm.exe が見つかりません。CupperAgent の配置を確認してください。" : "操作に失敗しました。tray.log を確認してください。", ToolTipIcon.Error);
     }
 
     protected override void Dispose(bool disposing)
@@ -123,6 +164,7 @@ internal sealed class TrayContext : ApplicationContext
             _timer.Dispose();
             _icon.Visible = false;
             _icon.Dispose();
+            _appIcon.Dispose();
             _menu.Dispose();
         }
         base.Dispose(disposing);

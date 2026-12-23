@@ -15,7 +15,6 @@
         <Directory Id="Vendor" Name="Akatsukisoft">
           <Directory Id="INSTALLFOLDER" Name="Cupper">
             <Directory Id="Bin" Name="bin">
-              <Directory Id="Backend" Name="service" />
               <Directory Id="Tray" Name="tray" />
             </Directory>
           </Directory>
@@ -41,7 +40,6 @@
     </InstallExecuteSequence>
     <ComponentGroup Id="Payload">
       <Files Directory="Bin" Include="$(Stage)\cli\**" />
-      <Files Directory="Backend" Include="$(Stage)\service\**" />
       <Files Directory="Tray" Include="$(Stage)\tray\**" />
       <Component Id="TrayShortcut" Directory="ProgramMenuFolder" Guid="0C723076-E5B2-4D2A-8988-8FBBEE9696D4">
         <Shortcut Id="OpenTray" Name="Cupper" Target="[Tray]CupperTray.exe" WorkingDirectory="Tray"/>

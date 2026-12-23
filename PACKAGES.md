@@ -23,7 +23,6 @@
 | `CupperTray` | net8.0-windows | なし | Windows Forms / `ProjectReference` |
 | `CupperActions`（`installer/Actions`・MSI のカスタム処理） | net472 | あり | `PackageReference` |
 | `CupperCommand`（`cupper`） | net8.0 | なし | `ProjectReference` のみ |
-| `CupperService`（OSS バックエンド常駐） | net8.0 | なし | `ProjectReference` のみ |
 
 - パッケージ version は各 `.csproj` の `PackageReference` で直接固定する（**中央管理 `Directory.Packages.props` は不使用**）。
 - 非公開/商用版（別リポジトリ `CupperAgent` / `CupperStorm`）は本書の対象外。それらは OSS を**相対 `ProjectReference`** で参照する（依存 package は各リポジトリ側で管理）。

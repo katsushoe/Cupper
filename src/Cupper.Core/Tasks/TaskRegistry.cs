@@ -6,7 +6,7 @@ namespace Cupper.Core.Tasks
 {
 	/// <summary>
 	/// 稼働中の CupperTask / CupperProcessor を一元管理するレジストリ。
-	/// 将来の CupperMail「プロセッサモニタ／タスクモニタ」が、CupperService 経由で
+	/// 将来の CupperMail「プロセッサモニタ／タスクモニタ」が、CupperStorm 経由で
 	/// <see cref="SnapshotAll"/> を取得して処理状況（キュー深さ・状態・直近エラー）を表示する。
 	/// </summary>
 	public sealed class TaskRegistry

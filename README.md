@@ -3,7 +3,7 @@
 **Cupper のオープンソース・メールエンジン＋CLI。** 複数のメールアカウント（POP3 / IMAP / SMTP）をローカル SQLite に保存し、全文検索・ビューフォルダ（保存検索）・拡張属性を提供する、画面を持たないヘッドレスのメール基盤。
 
 - ライセンス: **Apache License 2.0**
-- 提供形態: 再利用可能なエンジン SDK ＋ `cupper` CLI ＋ 非表示の受信サーバー ＋ Windows 用トレイアプリ。GUI クライアント・Web UI・運用 GUI・AI/RAG は別途提供。
+- 提供形態: 再利用可能なエンジン SDK ＋ `cupper` CLI ＋ Windows 用トレイアプリ。GUI クライアント・Web UI・運用 GUI・AI/RAG は別途提供。
 
 ## ドキュメント
 | ファイル | 内容 |
@@ -17,11 +17,11 @@
 > 製品ビジョン・仕様・進捗などの設計ドキュメントは非公開で別管理しています（本リポジトリには含みません）。
 
 ## 構成（概要）
-Windows ではスタートメニューの「Cupper」から受信サーバーを非表示で起動し、通知領域のアイコンから起動・停止・再起動できます。
+Windows ではスタートメニューの「Cupper」から別途導入した CupperStorm を起動し、通知領域のアイコンから起動・停止・再起動できます。
 - **Cupper.Core / Cupper.Data / Cupper.Http / Cupper.Mail / Cupper.App** — 共有基盤（ログ/DI/JSON/並行処理/IPC契約・DB接続・HTTPサーバ基盤・メールドメイン・データ層ファサード）。
-- **CupperCommand** — `cupper` CLI（薄いパイプクライアント。データコマンドを CupperService へ取り次ぎ、プロセス/サービス制御も担う）。
-- **CupperTray** — ログオンユーザーのメール受信サーバーを操作するトレイアプリ。
-- **CupperService** — OSS バックエンドの常駐サービス（DB を所有し全データコマンドを実行＋バックグラウンド定期受信。名前付きパイプで `cupper` から制御）。
+- **CupperCommand** — `cupper` CLI（薄いパイプクライアント。データコマンドを CupperStorm へ取り次ぎ、プロセス/サービス制御も担う）。
+- **CupperTray** — CupperStorm を操作するトレイアプリ。
+- **CupperStorm** は別配布です。3.x はトレイと CLI から同じ Storm を制御します。データコマンドには Cupper.App.CliData を組み込んだ Storm が必要です。
 
 ### `Cupper.Http` の利用契約
 

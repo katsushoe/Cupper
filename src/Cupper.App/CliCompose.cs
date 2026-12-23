@@ -10,14 +10,14 @@ using Cupper.Core;         // CupperHome
 using Cupper.Core.Ipc;     // PipeResponse
 using Cupper.Mail.Models;  // SendMessageDTO / SendAttachmentDTO
 
-namespace CupperService
+namespace Cupper.App
 {
 	/// <summary>
 	/// `cupper newmail`（ステートフルな新規メール作成）と `cupper send`（送信）を担当する。
-	/// 「作成中メール」は <c>$ROOT\cupper_compose.json</c> に保持する（CupperService が単一所有）。
+	/// 「作成中メール」は <c>$ROOT\cupper_compose.json</c> に保持する（CupperStorm が単一所有）。
 	/// `newmail save` は DB 下書き（mails.is_draft=1）へ保存し、採番 ID を状態に保持して以後の save で同じ行を更新する。
 	/// 送信成功・cancel/clear・init --yes の破棄時は DB 下書きも削除する。
-	/// CupperService 内で実行され、CLI からパイプ越しに呼ばれる。
+	/// CupperStorm 内で実行され、CLI からパイプ越しに呼ばれる。
 	/// </summary>
 	internal static class CliCompose
 	{

@@ -28,8 +28,6 @@
     <ProjectReference Include="..\..\src\Cupper.App\Cupper.App.csproj" />
     <!-- ルーティング・Content-Type/POST ボディ解析の検証用（ソケットは開かない）。 -->
     <ProjectReference Include="..\..\src\Cupper.Http\Cupper.Http.csproj" />
-    <!-- パイププロトコル（ServicePipeServer/CliData）の検証用。実パイプで接続する（隔離名を使用）。 -->
-    <ProjectReference Include="..\..\src\CupperService\CupperService.csproj" />
   </ItemGroup>
 
   <ItemGroup>
