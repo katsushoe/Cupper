@@ -13,7 +13,6 @@ using Cupper.Mail.Constants;
 using Cupper.Mail.Models;
 using Cupper.Mail.Services;
 using Cupper.Mail.Services.Smtp;
-using CupperService;
 using FluentAssertions;
 using Microsoft.Data.Sqlite;
 using NSubstitute;
@@ -83,7 +82,7 @@ namespace Cupper.Data.Tests
 
 			CliData.App = _facade;
 
-			// アカウントを1件用意し、CupperService 起動時と同じ経路（StartBackgroundReceiveAsync 相当）で
+			// アカウントを1件用意し、CupperStorm 起動時と同じ経路（StartBackgroundReceiveAsync 相当）で
 			// AccountManager へロードする。
 			var account = new AccountDTO
 			{

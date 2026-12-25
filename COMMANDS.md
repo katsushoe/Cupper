@@ -29,7 +29,7 @@ AI が自己検証する際の正コマンドと、`cupper` CLI / 運用コマ�
 | `cupper status` | 稼働状態の確認 |
 | `cupper kill` | 強制停止 |
 
-- 開発環境ではサービスを使わず CLI 起動が基本。ユーザー環境のサービス運用時は管理者で `Start-Service` / `Stop-Service`（サービス名は配布側に依存）。
+- Windows では CLI とトレイのどちらからも同じユーザーの受信サーバーを操作できる。
 - 接続先ポートは `storm_proc.dat` から自動取得（`cupper --port <n>` で上書き可）。詳細は `CONFIG.md`。
 
 # cupper CLI 全機能リファレンス（仕様）
@@ -42,7 +42,7 @@ AI が自己検証する際の正コマンドと、`cupper` CLI / 運用コマ�
 - **出力形式**：`--format table|json|csv`（既定 `table`。`json` は機械可読＝スクリプト/他フロント連携用）。`--quiet` で装飾抑制、`-v/--verbose` で詳細。
 - **破壊的操作**（delete/remove/restore --hard 等）は確認を出す。`-y/--yes` で無確認実行（自動化用）。
 - **対象解決**：`--home <path>`（ルート上書き）/ `--port <n>`（接続ポート上書き。既定は `storm_proc.dat`）。
-- **実行モデル**：データコマンドは**常駐サービス `CupperService` に転送**して実行する（CupperService が DB を単一所有＝単一ライタで競合なし）。**CupperService が未起動ならエラー**（`cupper service start` で起動）。stdin やローカルファイルパスは CLI 側で読み込み・絶対パス化してから転送する。
+- **実行モデル**：データコマンドは**常駐サービス `CupperStorm` に転送**して実行する（CupperStorm が DB を単一所有＝単一ライタで競合なし）。**CupperStorm が未起動ならエラー**（`cupper service start` で起動）。stdin やローカルファイルパスは CLI 側で読み込み・絶対パス化してから転送する。
 - **終了コード**：成功 0 / 失敗 非0（自動化で判定可能）。
 - AI/RAG・要約・意味検索などの拡張機能は本 CLI の対象外（別レイヤ＝API スキルとして提供）。
 
@@ -57,15 +57,12 @@ AI が自己検証する際の正コマンドと、`cupper` CLI / 運用コマ�
 | `cupper version` / `-v` | バージョン表示 |
 | `cupper help` / `-h` | ヘルプ |
 
-> `start`/`stop`/`kill`/`status` は CupperStorm（Pro・UI配信サーバ）を対象とする。OSS バックエンドの制御は下記 `service`。
+## CupperStorm とトレイ（3.x）
 
-## service（CupperService＝OSS バックエンド制御）（✅ 実装済）
-| コマンド | 役割 |
-| :--- | :--- |
-| `cupper service start` | CupperService を起動（**別ウィンドウ＝ユーザランド**。サービス登録時はサービス起動）。データコマンドの実行基盤＋バックグラウンド定期受信を開始 |
-| `cupper service stop` | CupperService を停止（名前付きパイプ `cupper.service.cmd` 経由） |
-| `cupper service status` | CupperService の状況（バックグラウンド受信のアカウント別進捗＋エラー） |
-
+旧 service start / stop / status は start / stop / status と同じ Storm 操作を行う。トレイ起動時に Storm が応答すれば再利用し、未起動なら起動する。右クリックで状態更新・起動・停止・再起動を選べる。「トレイのみ終了」は Storm を停止しない。
+左ダブルクリックは Storm の status 応答を確認してからスタートメニューの CupperAgent を開く。既存の Storm に接続した Agent は終了時にその Storm を停止しない。Agent から直接起動した場合の終了処理、起動画面の表示時間、定期受信は別配布の Agent と Storm の版に依存する。
+「サインイン時にトレイと CupperStorm を起動」は任意。ユーザーの Run キーに登録し、更新時は維持、アンインストール時に削除する。
+データコマンドには Storm 側で Cupper.App.CliData.App に既存ファサードを設定し、DataHandler に CliData.HandleAsync を登録する必要がある。未対応の版は未知のコマンドを返す。
 ## account（アカウント管理） ⬜
 | コマンド | 役割 |
 | :--- | :--- |
@@ -84,15 +81,15 @@ AI が自己検証する際の正コマンドと、`cupper` CLI / 運用コマ�
 | `cupper receive --account <id> --full` | 本文/添付まで取得（⬜） |
 | `cupper sync-log list [--account <id>] [--limit <n>]` | 受信サイクルのサマリ（`sync_logs`）（⬜） |
 
-> 単発受信を含む全データコマンドは CupperService が実行する（`cupper service start` が必要）。定期（バックグラウンド）受信は CupperService 起動で自動開始し、`cupper service status` で状況を確認する。
+> Agent 終了後の定期受信には、Storm 側のバックグラウンド受信機能が必要。
 
 ## tasks（プロセッサ監視）
 | コマンド | 役割 |
 | :--- | :--- |
-| `cupper tasks list` | 全プロセッサのキュー残件数（writer / smtp / DB reader / アカウント別 pop3・imap）を表示。`CupperService` 稼働中に有効。✅実装 |
+| `cupper tasks list` | 全プロセッサのキュー残件数（writer / smtp / DB reader / アカウント別 pop3・imap）を表示。`CupperStorm` 稼働中に有効。✅実装 |
 
 ## newmail（新規メール作成＝ステートフル） ⬜
-引数を一度に並べず、**作成モードでフィールドを積み上げる**。**「現在の作成中メール」は CupperService が下書きとして保持**し、横断して編集する（ルートごとに1通。複数同時作成は将来 `--id` で対応）。
+引数を一度に並べず、**作成モードでフィールドを積み上げる**。**「現在の作成中メール」は CupperStorm が下書きとして保持**し、横断して編集する（ルートごとに1通。複数同時作成は将来 `--id` で対応）。
 
 | コマンド | 役割 |
 | :--- | :--- |
@@ -200,10 +197,10 @@ AI が自己検証する際の正コマンドと、`cupper` CLI / 運用コマ�
 | `cupper reputation check <domain\|url>` ✅ | ドメイン/URL の評判照会（OSS 単体は Unknown） |
 | `cupper log tail [--type pop3\|imap\|smtp] [--lines <n>]` | プロトコル診断ログの追尾 |
 
-- `db migrate` は `key` 群と同じくローカル完結で、CupperService を起動せずに実行できる。対象 DB は `CUPPER_MAILDB` があればそのパス、無ければ `$ROOT\DB\cupper_mail.db`。
-- ただし**その DB を使用中のプロセスがあるときは実行しない**（終了コード `7`）。メールDB 単位の排他名（CupperService が起動時に取るものと同じ）を取得できた場合だけ走る。多重ライタは DB をサイレントに破壊するため。
-- 通常はスキーマ初期化が CupperService の起動時に自動で走るので、`db migrate` を明示的に叩く必要はない。サービスを起動せずに DB を用意したい場合や、`CUPPER_MAILDB` で切り替えた先の DB を先に整えたい場合に使う。
-- 標準出力は JSON のみ。マイグレーションの詳細ログは出さない（必要なら CupperService 経由で実行する）。
+- `db migrate` は `key` 群と同じくローカル完結で、CupperStorm を起動せずに実行できる。対象 DB は `CUPPER_MAILDB` があればそのパス、無ければ `$ROOT\DB\cupper_mail.db`。
+- ただし**その DB を使用中のプロセスがあるときは実行しない**（終了コード `7`）。メールDB 単位の排他名（CupperStorm が起動時に取るものと同じ）を取得できた場合だけ走る。多重ライタは DB をサイレントに破壊するため。
+- 通常はスキーマ初期化が CupperStorm の起動時に自動で走るので、`db migrate` を明示的に叩く必要はない。サービスを起動せずに DB を用意したい場合や、`CUPPER_MAILDB` で切り替えた先の DB を先に整えたい場合に使う。
+- 標準出力は JSON のみ。マイグレーションの詳細ログは出さない（必要なら CupperStorm 経由で実行する）。
 
 ## 使用例
 ```powershell
@@ -239,13 +236,25 @@ cupper send newmail
 | コンポーネント | 発行先 |
 | :--- | :--- |
 | cupper（CupperCommand） | `$ROOT\bin`（PATH に通す。`bin` 直下＝1つ上） |
-| CupperService（常駐受信サービス） | `$ROOT\bin\service`（`cupper receive start` が起動・解決先） |
+| CupperTray | `$ROOT\bin\tray` |
 
 ```powershell
 # リポジトリルートで実行する。$Root には Cupper のインストール先（$ROOT）を指定する。
 # インストール先は利用者が決めるものであり、固定の既定パスはない。
 $Root = "<インストール先>"
 dotnet publish src\CupperCommand\CupperCommand.csproj -c Release -o "$Root\bin"
-dotnet publish src\CupperService\CupperService.csproj -c Release -o "$Root\bin\service"
+dotnet publish src\CupperTray\CupperTray.csproj -c Release -o "$Root\bin\tray"
 ```
 - **コミット≠デプロイ**。稼働反映には再発行が必要。
+
+## MSI パッケージ（Windows トレイ版）
+```powershell
+# WiX Toolset（wix コマンド）が必要。出力: installer\bin\Cupper-<版>-x64.msi と .sha256
+.\installer\Build.ps1
+# MSI の内容検証（版・提供元・同梱ファイル・トレイのショートカット・アップグレード規則・SHA256）
+.\installer\Test-Package.ps1 -Path .\installer\bin\Cupper-<版>-x64.msi
+```
+- x64 .NET 8 Desktop Runtime が必要。ユーザー別 MSI は %LOCALAPPDATA%\Programs\Akatsukisoft\Cupper に配置し、スタートメニューに Cupper を追加する。
+- 1.x とは別製品としてインストールする。旧 Windows サービス（`CupperService`）が登録されている間は導入・更新を中止し、先にアンインストールするよう案内する。データは自動移行しないため、アカウントは新版で登録し直す。同一アカウントを新旧両方で受信しないこと。
+
+- 3.x は CLI とトレイのみを配布する。2.x の受信プロセスは更新時に停止する。外部の Storm は削除・停止しない。旧 DB と鍵の自動移行は行わない。

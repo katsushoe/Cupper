@@ -1,6 +1,6 @@
 # DOCUMENTS.md Version
 
-2026.07.30
+2026.12.18
 
 この文書は、Cupper（OSS）リポジトリのディレクトリ構成と、Git管理ドキュメントの正本配置を管理する正本である。
 文書名だけで参照されたドキュメント（例: `CONFIG.md` を更新する）の正本パスは、本書で解決する。
@@ -20,7 +20,8 @@
 | パス | Git管理 | 用途 |
 | :--- | :--- | :--- |
 | `.` | Yes | リポジトリルート。入口ドキュメント、公開ドキュメント、`Cupper.sln` を置く。 |
-| `src/` | Yes | ソースコード。`Cupper.Core` / `Cupper.Data` / `Cupper.Http` / `Cupper.Mail` / `Cupper.App` / `CupperCommand` / `CupperService` の7プロジェクト。 |
+| `src/` | Yes | ソースコード。`Cupper.Core` / `Cupper.Data` / `Cupper.Http` / `Cupper.Mail` / `Cupper.App` / `CupperCommand` / `CupperTray` の7プロジェクト。 |
+| `installer/` | Yes | ユーザー別 MSI の WiX 定義、発行と検証スクリプト。 |
 | `tests/` | Yes | テストプロジェクト。`Cupper.Data.Tests`。 |
 | `.local/` | No | Git管理外の内部ドキュメント（製品方針、仕様、進捗、計画、シナリオ）を置く。 |
 | `.local/progress/` | No | 進捗グラフなどの成果物を置く。 |

@@ -41,7 +41,9 @@ namespace Cupper.Mail.Services.Imap
 
 				// SASL 非対応／不安定なサーバー向けに、基本の IMAP LOGIN へフォールバックする
 				// （POP3 と同様。一部サーバーは SASL AUTHENTICATE で予期せず切断するため）。
-				client.AuthenticationMechanisms.Clear();
+				// 全機構を捨てず、OAuth2 系（XOAUTH2/OAUTHBEARER）だけ候補に残す（将来の OAuth2 対応の余地。
+				// パスワード認証の挙動は変わらない。詳細は SaslMechanismPolicy）。
+				SaslMechanismPolicy.RestrictToOAuthFamily(client.AuthenticationMechanisms);
 				await client.AuthenticateAsync(baseacc.MailAddress, baseacc.Password, ct).ConfigureAwait(false);
 			}
 		}

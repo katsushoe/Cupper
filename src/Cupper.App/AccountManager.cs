@@ -52,6 +52,12 @@ namespace Cupper.App
 		public event EventHandler<AccountAddedEventArg> AccountAdded = delegate { };
 		public event EventHandler<AccountUpdatedEventArg> AccountUpdated = delegate { };
 
+		/// <summary>
+		/// 表示順の並べ替えが確定したとき（<see cref="ReorderAccountsAsync"/> 成功後に1回）。
+		/// 購読側は <see cref="Accounts"/> を読み直して一覧を描き直す。ロック外で発火する。
+		/// </summary>
+		public event EventHandler AccountsReordered = delegate { };
+
 		/// <summary>受信進捗（アカウント別 POP3 プロセッサ由来を集約）。</summary>
 		public event EventHandler<MailLoadingProgressEventArg> MailLoadingProgress = delegate { };
 
@@ -68,6 +74,18 @@ namespace Cupper.App
 		/// </summary>
 		public event EventHandler<MailReceiveOutcomeEventArg> ReceiveOutcome = delegate { };
 
+		/// <summary>常駐プロセスから届いた受信結果を画面の購読者へ通知する。受信タスクは作らない。</summary>
+		public void ApplyRemoteOutcome(MailReceiveOutcomeEventArg outcome)
+		{
+			lock (_errLock) { _taskIdByName[outcome.Account] = outcome.TaskId; }
+			if (outcome.Result == Constants.EnumReceiveResult.Success)
+			{
+				RecordStatus(outcome.Account, st => { st.Current = st.Total = outcome.SavedCount; st.Done = true; st.Failed = false; });
+				MailLoadingFinised(this, new MailLoadingFinishedEventArg(outcome.Account, outcome.SavedCount) { TaskId = outcome.TaskId });
+			}
+			OnReceiveOutcome(this, outcome);
+		}
+
 		public bool IsLoaded { get; private set; } = false;
 
 		public IReadOnlyList<AccountDTO> Accounts
@@ -78,7 +96,8 @@ namespace Cupper.App
 				try
 				{
 					return _accounts.Values
-						.OrderBy(x => x.ID)
+						.OrderBy(x => x.SortOrder)
+						.ThenBy(x => x.ID)
 						.Select(x => x.Clone())
 						.ToList()
 						.AsReadOnly();
@@ -439,6 +458,9 @@ namespace Cupper.App
 			_lock.Wait();
 			try
 			{
+				// 表示順は ReorderAccountsAsync だけが変える。呼び出し側の DTO が古い値でも並びを巻き戻さない。
+				if (_accounts.TryGetValue(id, out var existing))
+					acc.SortOrder = existing.SortOrder;
 				_accounts[id] = acc;
 			}
 			finally
@@ -568,6 +590,10 @@ namespace Cupper.App
 			await _lock.WaitAsync(cancellationToken);
 			try
 			{
+				// 表示順は DB 側の値が正（更新では書き換えない・新規は末尾へ採番）。内部保持も同じ結果にそろえる。
+				saved.SortOrder = _accounts.TryGetValue(saved.ID, out var existing)
+					? existing.SortOrder
+					: (_accounts.Count == 0 ? 0 : _accounts.Values.Max(x => x.SortOrder) + 1);
 				_accounts[saved.ID] = saved;
 			}
 			finally
@@ -581,6 +607,40 @@ namespace Cupper.App
 			// 受信中なら新しい設定で受信タスクを起動し直す。停止中の受信サイクルの終了を保存操作に待たせないよう、
 			// 完了は待たない（b0f1006 と同じく、保存ボタンが受信の都合で固まらないようにする）。
 			_ = RestartReceiverAsync(saved);
+		}
+
+		/// <summary>
+		/// アカウントの表示順をまとめて確定する。渡された順序どおりに 0 始まりの連番を振る
+		/// （DB writer 上の単一トランザクション。存在しない ID／重複 ID があれば何も変えず <c>false</c>）。
+		/// 成功時は内部保持の <see cref="AccountDTO.SortOrder"/> を同じ値へ更新し（DB を読み直さずに済ませる）、
+		/// <see cref="AccountsReordered"/> を発火する。空または null は何もせず <c>true</c>（イベントも発火しない）。
+		/// 呼び出し側は常に全アカウントの ID を渡す前提。一覧に含まれないアカウントは
+		/// 既存の <c>SortOrder</c> のまま残り、並び順は <see cref="Accounts"/> が（SortOrder, ID）で決める。
+		/// </summary>
+		public async Task<bool> ReorderAccountsAsync(IReadOnlyList<long> orderedAccountIds, CancellationToken cancellationToken = default)
+		{
+			if (orderedAccountIds == null || orderedAccountIds.Count == 0) return true;
+
+			var ok = await _dbWriter.Enqueue(new ReorderAccountsCommand(orderedAccountIds));
+			if (!ok) return false;
+
+			await _lock.WaitAsync(cancellationToken);
+			try
+			{
+				for (var i = 0; i < orderedAccountIds.Count; i++)
+				{
+					if (_accounts.TryGetValue(orderedAccountIds[i], out var acc))
+						acc.SortOrder = i;
+				}
+			}
+			finally
+			{
+				_lock.Release();
+			}
+
+			// デッドロック防止のため、イベントはロック外で発火する（SetAccountById と同様）
+			AccountsReordered(this, EventArgs.Empty);
+			return true;
 		}
 
 	}

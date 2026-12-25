@@ -12,7 +12,6 @@ using Cupper.Core.Tasks;
 using Cupper.Data;
 using Cupper.Mail.Services;
 using Cupper.Mail.Services.Smtp;
-using CupperService;
 using FluentAssertions;
 using Microsoft.Data.Sqlite;
 using NSubstitute;
@@ -21,12 +20,11 @@ using Xunit;
 namespace Cupper.Data.Tests
 {
 	/// <summary>
-	/// <see cref="CupperService.ServicePipeServer"/>（名前付きパイプの要求受付）の検証（Phase 3 テスト拡充・最終弾）。
+	/// <see cref="Cupper.App.ServicePipeServer"/>（名前付きパイプの要求受付）の検証（Phase 3 テスト拡充・最終弾）。
 	///
 	/// 方式②（本番コードは変えず、テスト側で実物を組み立てる。<c>MailReceiveOutcomeTests</c> と同じ方式）。
-	/// <c>CupperService</c> は Exe プロジェクトのため <c>InternalsVisibleTo</c>（<c>AssemblyInfo.cs</c>）を追加し、
 	/// <see cref="ServicePipeServer"/> と <c>CliData</c> を直接扱う。実運用と衝突しないよう
-	/// <see cref="CupperPipe.PipeSuffixEnvVar"/> でテスト専用のパイプ名に隔離する（本番の CupperService が
+	/// <see cref="CupperPipe.PipeSuffixEnvVar"/> でテスト専用のパイプ名に隔離する（本番の CupperStorm が
 	/// 稼働中でも影響しない・与えない）。POP3/IMAP/SMTP は実通信をしないため NSubstitute の代役、
 	/// DB 層は一時 SQLite 上の実サービスで組み立てる。ネットワークには一切出ない。
 	/// </summary>
@@ -34,9 +32,11 @@ namespace Cupper.Data.Tests
 	{
 		private string _root = string.Empty;
 		private string? _originalSuffix;
+		private string? _originalHome;
 		private DbWriterProcessor _dbWriter = null!;
 		private PooledProcessorMap<string, DbReaderProcessor> _dbReaderPool = null!;
 		private ServicePipeServer _server = null!;
+		private Cupper.App.AccountManager _accounts = null!;
 		private TaskCompletionSource _stopped = null!;
 
 		public Task InitializeAsync()
@@ -46,9 +46,13 @@ namespace Cupper.Data.Tests
 			MailDbSchema.Initialize();
 			CryptoUtil.Init(Path.Combine(_root, "key.dat"));
 
-			// 実運用の CupperService（既定パイプ名）と衝突させない。テストごとに一意なサフィックス。
+			// 実運用の CupperStorm（既定パイプ名）と衝突させない。テストごとに一意なサフィックス。
 			_originalSuffix = Environment.GetEnvironmentVariable(CupperPipe.PipeSuffixEnvVar);
 			Environment.SetEnvironmentVariable(CupperPipe.PipeSuffixEnvVar, "test-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+
+			// 判定を誤っても、この PC に導入済みの Storm を起動しない（空の CUPPER_HOME では見つからない）。
+			_originalHome = Environment.GetEnvironmentVariable(CupperHome.RootEnvVar);
+			Environment.SetEnvironmentVariable(CupperHome.RootEnvVar, _root);
 
 			var provider = new ConnectionProvider(MailDbConnection.ConnectionString);
 			_dbWriter = new DbWriterProcessor("TestWriter", provider);
@@ -86,6 +90,7 @@ namespace Cupper.Data.Tests
 				dbSyncLog, smtp, smtpSender);
 
 			CliData.App = facade;
+			_accounts = accountManager;
 
 			_stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 			_server = new ServicePipeServer(facade, () => _stopped.TrySetResult());
@@ -100,6 +105,7 @@ namespace Cupper.Data.Tests
 			await _dbWriter.DisposeAsync();
 			await _dbReaderPool.DisposeAsync();
 			Environment.SetEnvironmentVariable(CupperPipe.PipeSuffixEnvVar, _originalSuffix);
+			Environment.SetEnvironmentVariable(CupperHome.RootEnvVar, _originalHome);
 
 			SqliteConnection.ClearAllPools();
 			try
@@ -116,6 +122,125 @@ namespace Cupper.Data.Tests
 		}
 
 		// ───────── 組み込みコマンド（ping/status/tasks） ─────────
+
+		[Fact]
+		public void RemoteOutcome_RefreshesAgentWithoutStartingReaders()
+		{
+			var saved = 0;
+			var outcomes = 0;
+			_accounts.MailLoadingFinised += (_, e) => saved += e.Total;
+			_accounts.ReceiveOutcome += (_, _) => outcomes++;
+			var item = new Cupper.Mail.Events.MailReceiveOutcomeEventArg(
+				"sample", Cupper.Mail.Constants.EnumReceiveResult.Success, null, 3) { TaskId = "abc" };
+			var json = System.Text.Json.JsonSerializer.Serialize(item);
+			_accounts.ApplyRemoteOutcome(System.Text.Json.JsonSerializer.Deserialize<Cupper.Mail.Events.MailReceiveOutcomeEventArg>(json)!);
+			_accounts.ApplyRemoteOutcome(new Cupper.Mail.Events.MailReceiveOutcomeEventArg(
+				"sample", Cupper.Mail.Constants.EnumReceiveResult.Failed, "failure", 0));
+			saved.Should().Be(3);
+			outcomes.Should().Be(2);
+			_accounts.IsReceiving.Should().BeFalse();
+		}
+
+		[Fact]
+		public async Task StormControl_RunningHost_ReusesPipeAndLeavesItRunning()
+		{
+			// 高負荷では一時的に Unresponsive になり得る。稼働中を Stopped と判定しないことが契約。
+			(await StormControl.StateAsync()).Should().NotBe(StormState.Stopped);
+			await StormControl.StartAsync();
+			_stopped.Task.IsCompleted.Should().BeFalse();
+			(await StormControl.StateAsync()).Should().NotBe(StormState.Stopped);
+		}
+
+		[Fact]
+		public async Task StormControl_BusyHost_IsUnresponsiveNotStopped()
+		{
+			// 唯一の待ち受けを別の接続が占有し、次の接続が時間切れになる状況。
+			using var busy = new NamedPipeClientStream(
+				".", CupperPipe.StormCommandPipeName, PipeDirection.InOut,
+				PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+			await busy.ConnectAsync(10000);
+
+			(await StormControl.StateAsync()).Should().Be(StormState.Unresponsive);
+		}
+
+		[Fact]
+		public async Task StormControl_StartWithLimit_TimesOutWhileHostIsBusy()
+		{
+			using var busy = await OccupyPipeAsync();
+
+			var start = () => StormControl.StartAsync(TimeSpan.FromSeconds(1));
+			await start.Should().ThrowAsync<TimeoutException>();
+		}
+
+		[Fact]
+		public async Task StormControl_StartWithoutLimit_WaitsUntilHostResponds()
+		{
+			var busy = await OccupyPipeAsync();
+			try
+			{
+				var start = StormControl.StartAsync(Timeout.InfiniteTimeSpan);
+				// 上限付きなら時間切れになる長さを過ぎても、失敗にせず待ち続ける。
+				await Task.Delay(TimeSpan.FromSeconds(4));
+				start.IsCompleted.Should().BeFalse();
+
+				busy.Dispose();
+				await start.WaitAsync(TimeSpan.FromSeconds(60));
+			}
+			finally { busy.Dispose(); }
+		}
+
+		[Fact]
+		public async Task StormControl_StartWithoutLimit_FailsWhenHostExits()
+		{
+			var busy = await OccupyPipeAsync();
+			try
+			{
+				var start = StormControl.StartAsync(Timeout.InfiniteTimeSpan);
+				await Task.Delay(TimeSpan.FromSeconds(2));
+				start.IsCompleted.Should().BeFalse();
+
+				_server.Stop();
+				busy.Dispose();
+				var wait = () => start.WaitAsync(TimeSpan.FromSeconds(60));
+				await wait.Should().ThrowAsync<IOException>();
+			}
+			finally { busy.Dispose(); }
+		}
+
+		[Fact]
+		public async Task StormControl_StartWithoutLimit_FailsWhenLaunchedProcessExits()
+		{
+			if (!OperatingSystem.IsWindows()) return;
+			// すぐに終了する実行ファイルを Storm の代わりに置く。
+			var storm = Path.Combine(_root, "bin", "storm");
+			Directory.CreateDirectory(storm);
+			File.Copy(Path.Combine(Environment.SystemDirectory, "where.exe"), Path.Combine(storm, "CupperStorm.exe"), true);
+			var suffix = Environment.GetEnvironmentVariable(CupperPipe.PipeSuffixEnvVar);
+			Environment.SetEnvironmentVariable(CupperPipe.PipeSuffixEnvVar, "none-" + Guid.NewGuid().ToString("N"));
+			try
+			{
+				var start = () => StormControl.StartAsync(Timeout.InfiniteTimeSpan).WaitAsync(TimeSpan.FromSeconds(60));
+				(await start.Should().ThrowAsync<IOException>()).Which.Message.Should().Contain("終了コード");
+			}
+			finally
+			{
+				Environment.SetEnvironmentVariable(CupperPipe.PipeSuffixEnvVar, suffix);
+			}
+		}
+
+		[Fact]
+		public async Task StormControl_NoHost_ReportsStoppedAndStopIsNoOp()
+		{
+			var suffix = Environment.GetEnvironmentVariable(CupperPipe.PipeSuffixEnvVar);
+			Environment.SetEnvironmentVariable(CupperPipe.PipeSuffixEnvVar, "none-" + Guid.NewGuid().ToString("N"));
+			try
+			{
+				(await StormControl.StateAsync()).Should().Be(StormState.Stopped);
+				await StormControl.StopAsync();
+				_stopped.Task.IsCompleted.Should().BeFalse();
+			}
+			finally { Environment.SetEnvironmentVariable(CupperPipe.PipeSuffixEnvVar, suffix); }
+		}
 
 		[Fact]
 		public async Task Ping_ReturnsPongVersionAndPid()
@@ -210,6 +335,29 @@ namespace Cupper.Data.Tests
 			line.Should().BeNull("空行は無応答で接続を閉じる契約のため");
 		}
 
+		[Theory]
+		[InlineData(null)]                    // 接続だけして切る（ping の待ち切れなど）
+		[InlineData("{\"Cmd\":\"ping\"}")]      // 要求を送り、応答を読まずに切る
+		public async Task ClientDisconnectsFirst_ServerStaysUpForNextConnection(string? request)
+		{
+			// 相手が先に切るとパイプは破損状態（IsConnected=false）になる。切断処理を省くと、
+			// 以後の接続待ちが即座に失敗し続け、CPU を使い切ったまま誰も接続できなくなる。
+			for (int i = 0; i < 5; i++)
+			{
+				using (var client = new NamedPipeClientStream(
+					".", CupperPipe.StormCommandPipeName, PipeDirection.InOut,
+					PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly))
+				{
+					await client.ConnectAsync(5000);
+					if (request != null)
+						await client.WriteAsync(System.Text.Encoding.UTF8.GetBytes(request + "\n"));
+				}
+
+				var ping = await SendAsync(new PipeRequest { Cmd = "ping" });
+				ping.Ok.Should().BeTrue();
+			}
+		}
+
 		// ───────── stop（応答してからグレースフルに止める） ─────────
 
 		[Fact]
@@ -222,7 +370,19 @@ namespace Cupper.Data.Tests
 			completed.Should().BeSameAs(_stopped.Task, "stop は応答を返してから ~150ms 後に onStop コールバックを呼ぶ契約のため");
 		}
 
+		// ───────── 受信サーバーのログファイル ─────────
+
 		// ───────── ヘルパ ─────────
+
+		/// <summary>唯一の待ち受けを占有し、起動中で応答できない Storm と同じ状態を作る。</summary>
+		private static async Task<NamedPipeClientStream> OccupyPipeAsync()
+		{
+			var client = new NamedPipeClientStream(
+				".", CupperPipe.StormCommandPipeName, PipeDirection.InOut,
+				PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+			await client.ConnectAsync(10000);
+			return client;
+		}
 
 		private static async Task<PipeResponse> SendAsync(PipeRequest request, int connectTimeoutMs = 5000)
 		{
@@ -236,7 +396,7 @@ namespace Cupper.Data.Tests
 		private static async Task<string?> SendRawLineAsync(string rawLine, int connectTimeoutMs = 5000)
 		{
 			using var client = new NamedPipeClientStream(
-				".", CupperPipe.ReceiveServicePipeName, PipeDirection.InOut,
+				".", CupperPipe.StormCommandPipeName, PipeDirection.InOut,
 				PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
 			await client.ConnectAsync(connectTimeoutMs);
 

@@ -19,14 +19,26 @@ namespace Cupper.Data
 		// ownsConnection: false は既に開いている共有接続を借用する（開かない・閉じない）。
 		internal Transaction(DbConnection connection, bool beginImmediately, bool ownsConnection) : base(connection, ownsConnection)
 		{
-			if (beginImmediately) Begin();
+			if (!beginImmediately) return;
+			try
+			{
+				Begin();
+			}
+			catch
+			{
+				// 書き込みロックを取れずに失敗したとき、所有する接続を開いたまま残さない（借用接続は閉じない）。
+				base.Dispose();
+				throw;
+			}
 		}
 
 		public virtual void Begin()
 		{
 			if (_begin_called) return; // すでにトランザクションが開始されている場合は再度開始しない
 			using var command = CreateCommand();
-			command.CommandText = "BEGIN TRANSACTION;";
+			// 書き込みロックを最初に取る。遅延開始（BEGIN TRANSACTION）だと、検索と書き込みの間に別プロセスが
+			// コミットしたとき SQLITE_BUSY_SNAPSHOT になり、待っても成功しない（2026-12-25 のメール保存失敗）。
+			command.CommandText = "BEGIN IMMEDIATE;";
 			command.ExecuteNonQuery();
 			_begin_called = true;
 		}

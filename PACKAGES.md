@@ -1,7 +1,10 @@
 # PACKAGES.md Version
-2026.07.05
+2026.12.21
 
 # 変更履歴
+- 2026.12.21 — MSI の終了処理用に `WixToolset.Dtf.CustomAction` 5.0.2 を追加（`installer/Actions`）。
+- 2026.12.18 — Windows サービス制御の依存を削除し、CupperTray に Windows Forms を使用。
+- 2026.12.17 — CupperService と CupperCommand に Windows サービス制御用の `System.ServiceProcess.ServiceController` 8.0.1 を追加（推移的依存は `System.Diagnostics.EventLog`）。
 - 2026.07.05 — `SkiaSharp`（＋ネイティブアセット）を削除（`Cupper.Http` は画像/アイコンをファイル直送化）。`CupperControl` を Pro リポジトリへ移管し記述を除去。
 - 2026.06.11
 
@@ -17,8 +20,9 @@
 | `Cupper.Http` | net8.0 | あり | `PackageReference` |
 | `Cupper.Mail` | net8.0 | あり | `PackageReference` |
 | `Cupper.App` | net8.0 | なし | `ProjectReference` のみ |
+| `CupperTray` | net8.0-windows | なし | Windows Forms / `ProjectReference` |
+| `CupperActions`（`installer/Actions`・MSI のカスタム処理） | net472 | あり | `PackageReference` |
 | `CupperCommand`（`cupper`） | net8.0 | なし | `ProjectReference` のみ |
-| `CupperService`（OSS バックエンド常駐） | net8.0 | なし | `ProjectReference` のみ |
 
 - パッケージ version は各 `.csproj` の `PackageReference` で直接固定する（**中央管理 `Directory.Packages.props` は不使用**）。
 - 非公開/商用版（別リポジトリ `CupperAgent` / `CupperStorm`）は本書の対象外。それらは OSS を**相対 `ProjectReference`** で参照する（依存 package は各リポジトリ側で管理）。
@@ -34,6 +38,7 @@
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `System.Security.Cryptography.ProtectedData` | 8.0.0 | nuget.org | `key.dat` を DPAPI(LocalMachine) で保護（Windows。`Cupper.Core` のキーストア/暗号ユーティリティ） | .NET メジャーに追従（8.x 固定。.NET 9/10 移行時に合わせる） | `Cupper.Core` |
 | `Microsoft.Data.Sqlite` | 10.0.8 | nuget.org | SQLite への手書き SQL アクセス（`Cupper.Data` の接続/トランザクション、`Cupper.Mail` の DB サービス） | .NET ランタイムに合わせメジャー追従。**`Cupper.Data` と `Cupper.Mail` で同一 version に揃える** | `Cupper.Data`, `Cupper.Mail` |
+| `WixToolset.Dtf.CustomAction` | 5.0.2 | nuget.org | MSI の更新・削除時に、導入先から起動したトレイと受信サーバーを終了させる処理。.NET ランタイムが無くても動くよう .NET Framework 4.7.2 を使用 | WiX の更新時に合わせて確認 | `CupperActions` |
 | `MailKit` | 4.16.0 | nuget.org | POP3 / IMAP / SMTP のメール送受信（`Cupper.Mail` のプロトコル/サービス） | セキュリティ修正を優先追従。`MimeKit` と version を整合させる | `Cupper.Mail` |
 
 # 推移的依存パッケージ
@@ -53,7 +58,7 @@
 | `System.Security.Cryptography.Pkcs` | 8.0.1 | `MailKit` / `MimeKit` |
 | `System.Security.Cryptography.ProtectedData` | 8.0.0 | 直接参照（`Cupper.Core`）。他プロジェクトでは推移的 |
 
-- `Cupper.App` / `CupperCommand` は NuGet を直接参照しないが、`ProjectReference`（`Cupper.Mail`/`Cupper.Data` 経由）により上記の推移的依存を取り込む。
+- `Cupper.App` は NuGet を直接参照しないが、`ProjectReference`（`Cupper.Mail`/`Cupper.Data` 経由）により上記の推移的依存を取り込む。
 
 # 更新ルール
 - **直接参照のみを更新**し、推移的依存は直接追加しない（直接参照の更新で追従させる）。やむを得ず固定する場合のみ直接参照に昇格し、理由を本書に残す。

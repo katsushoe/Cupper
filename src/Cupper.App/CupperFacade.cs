@@ -14,7 +14,7 @@ namespace Cupper.App
 {
 	/// <summary>
 	/// アプリのデータ層ファサード。依存はコンストラクタ注入で受け取る
-	/// （生成・配線は各実行アプリ（CupperService / CupperStorm 等）のコンポジションルートが行う。
+	/// （生成・配線は各実行アプリ（CupperStorm 等）のコンポジションルートが行う。
 	/// 　ライブラリ側には組み立てコードを置かない）。
 	/// 書き込みは DB writer プロセッサ（<see cref="DbWriterProcessor"/>）へ直列化し、
 	/// 読み取りは短命の接続で直接行う（WAL の並行読みを活かす）。
@@ -256,7 +256,7 @@ namespace Cupper.App
 		public Task<int> ReceiveAllOnceAsync(CancellationToken cancellationToken = default)
 			=> _accountManager.ReceiveAllOnceAsync(cancellationToken);
 
-		/// <summary>アカウントを読み込み、全アカウントの定期受信タスクを起動する（CupperService 常駐用）。</summary>
+		/// <summary>アカウントを読み込み、全アカウントの定期受信タスクを起動する（CupperStorm 常駐用）。</summary>
 		public async Task StartBackgroundReceiveAsync()
 		{
 			using (var conn = MailDbConnection.OpenConnection())
@@ -872,6 +872,15 @@ namespace Cupper.App
 			AccountOptionsDTO dto,
 			CancellationToken cancellationToken = default)
 			=> _dbWriter.Enqueue(new SaveAccountOptionsCommand(dto, _dbAccountOptions));
+
+		/// <summary>
+		/// アカウントの表示順をまとめて確定する（渡した順に 0 始まりの連番）。存在しない／重複する ID が
+		/// あれば何も変えず <c>false</c>。成功時は <see cref="AccountManager.AccountsReordered"/> が発火する。
+		/// </summary>
+		public Task<bool> ReorderAccountsAsync(
+			IReadOnlyList<long> orderedAccountIds,
+			CancellationToken cancellationToken = default)
+			=> _accountManager.ReorderAccountsAsync(orderedAccountIds, cancellationToken);
 	}
 
 	/// <summary>

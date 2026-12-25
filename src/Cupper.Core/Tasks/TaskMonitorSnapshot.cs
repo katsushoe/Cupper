@@ -3,7 +3,7 @@ namespace Cupper.Core.Tasks
 	/// <summary>
 	/// CupperTask / CupperProcessor の処理状況スナップショット。
 	/// 将来の CupperMail「プロセッサモニタ／タスクモニタ」ダイアログ表示用に、
-	/// CupperService の API（例: GET /api/tasks）で配信することを想定する。
+	/// CupperStorm の API（例: GET /api/tasks）で配信することを想定する。
 	/// </summary>
 	public record TaskMonitorSnapshot
 	{

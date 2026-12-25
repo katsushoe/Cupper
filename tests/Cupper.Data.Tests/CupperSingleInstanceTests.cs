@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 using System.Threading;
 using Cupper.Core.Ipc;
@@ -19,10 +19,10 @@ namespace Cupper.Data.Tests
 		// ───────── パイプ名単位 ─────────
 
 		[Fact]
-		public void ForPipe_UsesSessionLocalScopeAndSingleSuffix()
+		public void ForPipe_UsesGlobalScopeAndSingleSuffix()
 		{
 			CupperSingleInstance.ForPipe("cupper.service.cmd")
-				.Should().Be(@"Local\cupper.service.cmd.single");
+				.Should().Be(@"Global\cupper.service.cmd.single");
 		}
 
 		[Fact]
@@ -79,8 +79,8 @@ namespace Cupper.Data.Tests
 			// Mutex 名にはスコープ接頭辞を除き `\` を使えない。パスは `\` と `:` を含むためそのまま使えない。
 			var name = CupperSingleInstance.ForMailDb(@"F:\Cupper\DB\cupper_mail.db");
 
-			name.Should().StartWith(@"Local\");
-			name.Substring(@"Local\".Length).Should().NotContainAny(@"\", ":", "/");
+			name.Should().StartWith(@"Global\");
+			name.Substring(@"Global\".Length).Should().NotContainAny(@"\", ":", "/");
 			name.Length.Should().BeLessThan(260, "Mutex 名の上限を超えてはならない");
 		}
 
@@ -122,8 +122,9 @@ namespace Cupper.Data.Tests
 			// 本件の再現条件そのもの。パイプ名は別でも DB が同じなら排他されること。
 			var dbPath = Path.Combine(Path.GetTempPath(), "cupper-tests", Guid.NewGuid().ToString("N"), "mail.db");
 
-			var pipeA = CupperSingleInstance.ForPipe("cupper.service.cmd");
-			var pipeB = CupperSingleInstance.ForPipe("cupper.service.cmd.smoke1");
+			var testPipe = "cupper.service.cmd.test." + Guid.NewGuid().ToString("N");
+			var pipeA = CupperSingleInstance.ForPipe(testPipe);
+			var pipeB = CupperSingleInstance.ForPipe(testPipe + ".smoke1");
 			var dbName = CupperSingleInstance.ForMailDb(dbPath);
 
 			using var pipeMutexA = new Mutex(initiallyOwned: true, pipeA, out bool pipeACreated);

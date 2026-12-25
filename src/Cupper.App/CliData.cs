@@ -11,18 +11,20 @@ using Cupper.Mail.Services;
 using Cupper.App;         // CupperFacade
 using Cupper.Data;        // MailDbConnection
 
-namespace CupperService
+namespace Cupper.App
 {
 	/// <summary>
 	/// データコマンド（account/mail/folder/view/attr/search/sync-log/receive ほか）を
-	/// OSS データ層ファサード（Cupper.App）で実行する。CupperService 内で動作し、
+	/// OSS データ層ファサード（Cupper.App）で実行する。CupperStorm 内で動作し、
 	/// CLI（cupper）から名前付きパイプ越しに呼ばれる。コマンド名は "群.動作"（例: mail.list）。
 	/// </summary>
-	internal static class CliData
+	public static class CliData
 	{
-		// CupperService が起動時に単一ファサードを設定する（DB 単一所有・単一ライタ）。
-		internal static CupperFacade App { get; set; } = null!;
+		// CupperStorm が起動時に単一ファサードを設定する（DB 単一所有・単一ライタ）。
+		/// <summary>Storm が所有する唯一のファサードを起動時に設定する。</summary>
+		public static CupperFacade App { get; set; } = null!;
 
+		/// <summary>Storm のコマンドパイプから受け取ったデータ操作を実行する。</summary>
 		public static async Task<PipeResponse> HandleAsync(string cmd, Dictionary<string, object>? args)
 		{
 			// newmail（作成モード）/ send（送信）は CliCompose が担当
@@ -31,6 +33,9 @@ namespace CupperService
 
 			switch (cmd)
 			{
+				case "tasks":
+				case "tasks.list":
+					return PipeResponse.Success(App.SnapshotTasks().Select(t => new { name = t.Name, state = t.State, pending = t.Pending }).ToList());
 				case "account.list":  return await AccountListAsync();
 				case "account.show":  return await AccountShowAsync(args);
 				case "mail.list":     return await MailListAsync(args);

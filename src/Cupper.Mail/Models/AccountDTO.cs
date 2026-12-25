@@ -121,6 +121,13 @@ namespace Cupper.Mail.Models
 		[JsonPropertyName("ID")]
 		public long ID { get; set; }
 
+		/// <summary>
+		/// 表示順（昇順。同値は ID 昇順）。新規追加時は DB が末尾の値を採番するため、呼び出し側が設定した値は
+		/// 保存に使われない。変更は <c>ReorderAccountsAsync</c> だけが行う（通常の保存では更新しない）。
+		/// </summary>
+		[JsonPropertyName("sort_order")]
+		public int SortOrder { get; set; }
+
 		// 基本情報を格納するフィールド
 		public BaseAccountDTO BaseAccount { get; set; } = new BaseAccountDTO();
 
@@ -148,6 +155,7 @@ namespace Cupper.Mail.Models
 			RootMailbox = src.RootMailbox?.Clone() ?? new Mailbox();
 
 			ID = src.ID;
+			SortOrder = src.SortOrder;
 
 			BaseAccount = src.BaseAccount.Clone();
 			Pop3Account = src.Pop3Account.Clone();
@@ -243,6 +251,7 @@ namespace Cupper.Mail.Models
 				RootMailbox = src.RootMailbox?.Clone() ?? new Mailbox(),
 
 				ID = src.ID,
+				SortOrder = src.SortOrder,
 
 				BaseAccount = src.BaseAccount.Clone(),
 				Pop3Account = src.Pop3Account.Clone(),

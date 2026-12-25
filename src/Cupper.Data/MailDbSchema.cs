@@ -8,7 +8,7 @@ namespace Cupper.Data
 	/// <summary>
 	/// メールDB（cupper_mail.db）のスキーマ初期化・マイグレーション。
 	/// 配置先は <see cref="MailDbConnection.MailDbFilePath"/>（<c>$ROOT\DB</c>）。
-	/// CupperService 起動時に一度だけ <see cref="Initialize"/> を呼び、DB ファイル/テーブルが
+	/// CupperStorm 起動時に一度だけ <see cref="Initialize"/> を呼び、DB ファイル/テーブルが
 	/// 無ければ作成・既存 DB には不足カラムを追加する（OSS 単体で新規 DB を作成可能にする）。
 	/// </summary>
 	public static class MailDbSchema
@@ -148,6 +148,18 @@ namespace Cupper.Data
 				CpLog.Info("MailDbSchema: account_options.list_columns カラムを追加しました。");
 			}
 
+			// accounts.sort_order（アカウントの表示順。昇順・同値は ID 昇順）
+			// 既存行は全行 DEFAULT 0 で追加される＝マイグレーション直後は従来の表示順（ID 順）のまま。
+			// 並び順を明示的に振るのは、利用者が並べ替えを確定したとき（ReorderAccountsAsync）だけ。
+			// 共有スキーマの正本は本 OSS（Pro は MailDbSchema.MigrateSchema を呼ぶ）のため、Pro 側のミラーは不要。
+			if (!ColumnExists(conn, "accounts", "sort_order"))
+			{
+				using var cmd = conn.CreateCommand();
+				cmd.CommandText = @"ALTER TABLE ""accounts"" ADD COLUMN ""sort_order"" INTEGER NOT NULL DEFAULT 0;";
+				cmd.ExecuteNonQuery();
+				CpLog.Info("MailDbSchema: accounts.sort_order カラムを追加しました。");
+			}
+
 			// mails.search_text（全文検索インデックス用の正規化済みテキスト）
 			if (!ColumnExists(conn, "mails", "search_text"))
 			{
@@ -240,6 +252,11 @@ namespace Cupper.Data
 
 			// 既存の base64 添付を BLOB（テキスト系のみ deflate）へ移行（容量削減。冪等）。
 			MigrateAttachmentCompression(conn);
+
+			// 旧形式の IMAP UID を新形式へ変換し、二重保存された行を統合する（冪等）。
+			// account_type 列が無い最初期の DB には IMAP の行が存在し得ないため対象外。
+			if (ColumnExists(conn, "mails", "account_type"))
+				ImapUidMigration.Run(conn);
 
 			// 同期準備スキーマ（共有テーブルの updated_at / sync_uid / touch トリガ）を圧縮移行より後に追加する。
 			// ノード間同期（LWW）用。共有スキーマの正本は本 OSS。Pro CupperMailDB.MigrateSyncReadySchema と
@@ -688,6 +705,7 @@ CREATE TABLE IF NOT EXISTS ""accounts"" (
     ""smtp_host""    TEXT    NOT NULL DEFAULT '',
     ""smtp_port""    INTEGER NOT NULL DEFAULT 0,
     ""smtp_ssl""     TEXT    NOT NULL DEFAULT 'None',
+    ""sort_order""   INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY(""ID"" AUTOINCREMENT)
 );
 

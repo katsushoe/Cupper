@@ -101,6 +101,15 @@ namespace Cupper.Mail.Services.Pop3
 		/// <summary>受信進捗を発火する。</summary>
 		internal void RaiseProgress(string accountName, int current, int total) => Progress?.Invoke(accountName, current, total);
 
+		/// <summary>接続し直すたびに増える番号。メッセージ番号の一覧が今の接続のものかの判定に使う。</summary>
+		internal int ConnectionGeneration { get; private set; }
+
+		/// <summary>一括処理の途中で切断されたとき、再接続までの待ち時間（続けて切断されるほど延ばす）。</summary>
+		internal TimeSpan ReconnectDelay { get; set; } = TimeSpan.FromSeconds(2);
+
+		/// <summary>直前のセッションが、QUIT する前にサーバ側から切断されたか（接続できなかった場合も true）。</summary>
+		internal bool LastSessionCut { get; private set; }
+
 		// セッション所有フラグ。単一コンシューマ（ベルトスレッド）のみが触るため同期不要。
 		// 高優先割り込み（DrainHighAsync 経由）で実行されたコマンドは true を見て
 		// 「入れ子」となり、外側コマンドのセッションを共有する（切断しない）。
@@ -114,9 +123,19 @@ namespace Cupper.Mail.Services.Pop3
 		/// </summary>
 		internal async Task<Pop3Session> BeginSessionAsync(CancellationToken ct)
 		{
-			await EnsureConnectedAsync(ct).ConfigureAwait(false);
 			if (_sessionActive)
+			{
+				await EnsureConnectedAsync(ct).ConfigureAwait(false);
 				return new Pop3Session(this, ownsSession: false);
+			}
+			try
+			{
+				await EnsureConnectedAsync(ct).ConfigureAwait(false);
+			}
+			finally
+			{
+				LastSessionCut = !_client.IsConnected;
+			}
 			_sessionActive = true;
 			return new Pop3Session(this, ownsSession: true);
 		}
@@ -126,6 +145,7 @@ namespace Cupper.Mail.Services.Pop3
 		{
 			if (!ownsSession) return;
 			_sessionActive = false;
+			LastSessionCut = !_client.IsConnected;
 			await SafeDisconnectAsync(quit: true).ConfigureAwait(false);
 		}
 
@@ -142,6 +162,7 @@ namespace Cupper.Mail.Services.Pop3
 			{
 				await _client.ConnectAsync(pop3acc.Pop3Host, pop3acc.Pop3Port,
 					Pop3Protocol.ToSecureSocketOptions(pop3acc.Pop3Ssl), ct).ConfigureAwait(false);
+				ConnectionGeneration++;
 			}
 
 			if (!_client.IsAuthenticated)
@@ -150,8 +171,9 @@ namespace Cupper.Mail.Services.Pop3
 				if (!_client.IsSecure)
 					CpLog.Warn($"[POP3] 暗号化されていない接続で認証します。パスワードが平文で送信されます(acct={_accountId}, host={pop3acc.Pop3Host}:{pop3acc.Pop3Port}, ssl={pop3acc.Pop3Ssl})。SSL/StartTLS の使用を強く推奨します。");
 
-				// SASL 非対応サーバー向けに plain USER/PASS へフォールバック
-				_client.AuthenticationMechanisms.Clear();
+				// SASL 非対応サーバー向けに plain USER/PASS へフォールバック。
+				// 全機構を捨てず、OAuth2 系（XOAUTH2/OAUTHBEARER）だけ候補に残す（挙動は変わらない。詳細は SaslMechanismPolicy）。
+				SaslMechanismPolicy.RestrictToOAuthFamily(_client.AuthenticationMechanisms);
 				await _client.AuthenticateAsync(baseacc.MailAddress, baseacc.Password, ct).ConfigureAwait(false);
 			}
 		}

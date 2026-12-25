@@ -11,14 +11,14 @@ namespace Cupper.Core
 	/// $ROOT\
 	///   ├─ bin\
 	///   │   ├─ cupper.exe        … cupper CLI（1 つ上 = $ROOT）
-	///   │   ├─ service\          … CupperService（2 つ上 = $ROOT）
+	///   │   ├─ tray\             … CupperTray（2 つ上 = $ROOT）
 	///   │   ├─ ctl\              … CupperControl 運用 GUI（別リポジトリ・2 つ上 = $ROOT）
 	///   │   ├─ agent\            … CupperAgent（別リポジトリ・2 つ上 = $ROOT）
 	///   │   └─ storm\            … CupperStorm（別リポジトリ・2 つ上 = $ROOT）
 	///   ├─ Storm\                … データ（DB/key 等。<see cref="For"/>(Storm)）
 	///   └─ Agent\                … データ（<see cref="For"/>(Agent)）
 	/// </code>
-	/// 例: `cupper` は <see cref="SetRootFromExecutable"/>(1)、CupperService（および別リポジトリの CupperControl/CupperStorm/CupperAgent）は (2) を起動時に呼ぶ。
+	/// 例: `cupper` は <see cref="SetRootFromExecutable"/>(1)、別リポジトリの CupperControl/CupperStorm/CupperAgent は (2) を起動時に呼ぶ。
 	/// 解決順は <see cref="Root"/> 参照（開発時は環境変数 <c>CUPPER_HOME</c> にフルパスを設定して上書きできる）。
 	/// </summary>
 	public static class CupperHome
@@ -30,7 +30,7 @@ namespace Cupper.Core
 		public const string Storm = "Storm";
 		public const string Agent = "Agent";
 
-		/// <summary>メールDB / 評判DB の配置先サブフォルダ（<c>$ROOT\DB</c>）。CupperService が単独所有。</summary>
+		/// <summary>メールDB / 評判DB の配置先サブフォルダ（<c>$ROOT\DB</c>）。CupperStorm が単独所有。</summary>
 		public const string Db = "DB";
 
 		private static string? _root;          // SetRootFromExecutable による既定（CUPPER_HOME で上書き可）
@@ -38,7 +38,7 @@ namespace Cupper.Core
 
 		/// <summary>
 		/// 実行ファイルのあるフォルダから <paramref name="levelsUp"/> 段上をルートに設定する。
-		/// 例: cupper.exe（$ROOT\bin）→ 1、CupperService.exe（$ROOT\bin\service）→ 2。
+		/// 例: cupper.exe（$ROOT\bin）→ 1、CupperStorm.exe（$ROOT\bin\storm）→ 2。
 		/// 各 entry point の起動直後に1回呼ぶ。
 		/// </summary>
 		public static void SetRootFromExecutable(int levelsUp)

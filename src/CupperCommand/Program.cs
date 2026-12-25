@@ -1,4 +1,4 @@
-using Cupper.Core.Ipc;
+﻿using Cupper.Core.Ipc;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -30,6 +30,16 @@ namespace CupperCommand
 		private static async Task<int> Main(string[] args)
 		{
 			// CupperHome = cupper.exe（$ROOT\bin）の 1 つ上 = $ROOT
+			try { return await RunAsync(args); }
+			catch (Exception ex)
+			{
+				Console.Error.WriteLine(JsonSerializer.Serialize(new { error = ex.GetType().Name, message = ex.Message }));
+				return 1;
+			}
+		}
+
+		private static async Task<int> RunAsync(string[] args)
+		{
 			Cupper.Core.CupperHome.SetRootFromExecutable(1);
 
 			if (args.Length == 0 || args[0] is "-h" or "--help" or "help")
@@ -46,21 +56,25 @@ namespace CupperCommand
 
 			var cmd = args[0].Trim().ToLowerInvariant();
 
-			// CupperStorm（Pro・UI配信）のプロセス制御
+			// 操作対象の CupperStorm を決める（パイプ名は配置先ごとに異なる）
+			StormInstallation.SelectRoot();
+
+			// CupperStorm のプロセス制御
 			if (cmd == "start")  return await StartBackendAsync();
 			if (cmd == "stop")   return await StopBackendAsync();
 			if (cmd == "status") return await StatusCommandAsync();
 			if (cmd == "kill")   return await KillCommandAsync();
 
-			// CupperService（OSS バックエンド）のライフサイクル
+			// 2.x までの service コマンドとの互換（対象は同じ CupperStorm）
 			if (cmd == "service")
 			{
 				var verb = (args.Length >= 2 ? args[1] : string.Empty).Trim().ToLowerInvariant();
+
 				switch (verb)
 				{
-					case "start":  return await ServiceStartAsync();
-					case "stop":   return await ServiceSendAsync("stop", "CupperService は起動していません。");
-					case "status": return await ServiceStatusAsync();
+					case "start":  return await StartBackendAsync();
+					case "stop":   return await StopBackendAsync();
+					case "status": return await StatusCommandAsync();
 					default:
 						Console.Error.WriteLine("使い方: cupper service start|stop|status");
 						return 1;
@@ -68,6 +82,14 @@ namespace CupperCommand
 			}
 
 			// 暗号鍵の状態表示・PC 間移行（バックエンド不要・ローカルの鍵ストアを直接操作）。
+			if (cmd == "key" || (cmd == "db" && args.Length >= 2 && args[1].Equals("migrate", StringComparison.OrdinalIgnoreCase)))
+			{
+				var storm = StormInstallation.Resolve();
+				if (storm != null)
+					Cupper.Core.CupperHome.SetRoot(StormInstallation.RootOf(storm));
+				else if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("CUPPER_HOME")))
+					throw new InvalidOperationException("対象の DB と鍵を特定するため CUPPER_HOME を設定してください。");
+			}
 			if (cmd == "key") return KeyCommand(args);
 
 			// スキーマ初期化/マイグレーション（バックエンド不要・ローカルの DB を直接開く）。
@@ -76,21 +98,21 @@ namespace CupperCommand
 			if (cmd == "db" && args.Length >= 2 && args[1].Trim().ToLowerInvariant() == "migrate")
 				return DbMigrateCommand();
 
-			// データコマンドは CupperService（単一バックエンド＝DB所有・単一ライタ）へ取り次ぐ。
-			// CupperService が起動していなければエラー。
+			// データコマンドは CupperStorm（単一バックエンド＝DB所有・単一ライタ）へ取り次ぐ。
+			// CupperStorm が起動していなければエラー。
 			var request = BuildDataRequest(cmd, args);
 			if (DataGroups.Contains(cmd) || cmd == "search")
 			{
 				PreprocessArgs(request); // stdin 読み込み・ファイルパス絶対化（サービスは別プロセス/別 cwd）
 				try
 				{
-					var response = await SendAsync(request, ConnectTimeoutMs, CupperPipe.ReceiveServicePipeName);
+					var response = await SendAsync(request, ConnectTimeoutMs);
 					PrintResponse(response);
 					return response.Ok ? 0 : 1;
 				}
 				catch (TimeoutException)
 				{
-					Console.Error.WriteLine("CupperService が起動していません（`cupper service start` で起動してください）。");
+					Console.Error.WriteLine("CupperStorm が起動していません（`cupper service start` で起動してください）。");
 					return 3;
 				}
 				catch (Exception ex)
@@ -232,121 +254,18 @@ namespace CupperCommand
 			Console.WriteLine(node.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
 		}
 
-		/// <summary>CupperStorm を起動する（既に稼働中なら何もしない）。</summary>
 		private static async Task<int> StartBackendAsync()
 		{
-			// 既に稼働中か（pingで判定）
-			if (await IsRunningAsync())
-			{
-				Console.WriteLine("CupperStorm は既に稼働中です。");
-				return 0;
-			}
-
-			var exe = ResolveStormExe();
-			if (exe == null)
-			{
-				Console.Error.WriteLine(
-					"CupperStorm の実行ファイルが見つかりません。" +
-					"$CUPPERSTORM_HOME\\bin に配置するか、開発出力をビルドしてください。");
-				return 5;
-			}
-
-			if (!TryLaunch(exe)) return 6;
-
-			// 起動完了（パイプ応答）を待つ（初回起動は DB 復旧等で時間がかかる場合がある）
-			for (var i = 0; i < 30; i++)
-			{
-				if (await IsRunningAsync())
-				{
-					Console.WriteLine("CupperStorm を起動しました。");
-					return 0;
-				}
-				await Task.Delay(500);
-			}
-
-			Console.WriteLine("CupperStorm を起動しました（応答待機はタイムアウト）。");
+			await StormControl.StartAsync();
+			Console.WriteLine("CupperStorm は稼働中です。");
 			return 0;
 		}
 
-		/// <summary>実行ファイルを起動する（失敗時は false）。</summary>
-		private static bool TryLaunch(string exe)
-		{
-			try
-			{
-				Process.Start(new ProcessStartInfo
-				{
-					FileName = exe,
-					WorkingDirectory = Path.GetDirectoryName(exe) ?? Environment.CurrentDirectory,
-					UseShellExecute = true
-				});
-				return true;
-			}
-			catch (Exception ex)
-			{
-				Console.Error.WriteLine($"起動に失敗しました: {ex.Message}");
-				return false;
-			}
-		}
-
-		/// <summary>ping でサーバ稼働を確認する。</summary>
-		private static async Task<bool> IsRunningAsync()
-		{
-			try
-			{
-				var res = await SendAsync(new PipeRequest { Cmd = "ping" }, PingTimeoutMs);
-				return res.Ok;
-			}
-			catch
-			{
-				return false;
-			}
-		}
-
-		/// <summary>
-		/// CupperStorm 実行ファイルのパスを解決する。
-		/// 自分（cupper.exe）と同居する CupperStorm を最優先する。これにより
-		/// 開発版 cupper は開発版 CupperStorm を、安定版 cupper は安定版 CupperStorm を起動する。
-		/// 見つからない場合は $CUPPERSTORM_HOME\bin → 開発用相対の順でフォールバックする。
-		/// </summary>
-		private static string? ResolveStormExe()
-		{
-			var exeName = OperatingSystem.IsWindows() ? "CupperStorm.exe" : "CupperStorm";
-
-			// 1. 同居（cupper.exe と同じフォルダ）の CupperStorm を最優先
-			var sibling = Path.Combine(AppContext.BaseDirectory, exeName);
-			if (File.Exists(sibling)) return sibling;
-
-			// 2. 安定版: $ROOT\bin\storm 配下
-			var p2 = Path.Combine(Cupper.Core.CupperHome.Root, "bin", "storm", exeName);
-			if (File.Exists(p2)) return p2;
-
-			// 3. 開発用フォールバック: ソリューション内の相対位置
-			var dev = Path.GetFullPath(Path.Combine(
-				AppContext.BaseDirectory, "..", "..", "..", "..", "CupperStorm", "bin", "Debug", "net8.0", exeName));
-			if (File.Exists(dev)) return dev;
-
-			return null;
-		}
-
-		/// <summary>CupperStorm をグレースフル停止する（パイプ stop）。</summary>
 		private static async Task<int> StopBackendAsync()
 		{
-			try
-			{
-				var response = await SendAsync(new PipeRequest { Cmd = "stop" }, ConnectTimeoutMs);
-				PrintResponse(response);
-				return response.Ok ? 0 : 1;
-			}
-			catch (TimeoutException)
-			{
-				Console.Error.WriteLine("CupperStorm に接続できませんでした（停止対象がありません）。");
-				return 3;
-			}
-			catch (Exception ex)
-			{
-				Console.Error.WriteLine($"エラー: {ex.Message}");
-				return 4;
-			}
+			await StormControl.StopAsync();
+			Console.WriteLine("CupperStorm は停止しました。");
+			return 0;
 		}
 
 		/// <summary>応答待ちの上限。receive / send など実処理を伴うコマンドがあるため長め（ハング防止の底）。</summary>
@@ -354,14 +273,15 @@ namespace CupperCommand
 
 		private static async Task<PipeResponse> SendAsync(PipeRequest request, int connectTimeoutMs, string? pipeName = null)
 		{
-			// 既定は CupperStorm のコマンドパイプ。CUPPER_PIPE_SUFFIX（隔離実行用）を反映するため実行時に解決する。
+			// 既定は CupperStorm のコマンドパイプ。配置先と CUPPER_PIPE_SUFFIX（隔離実行用）を反映するため実行時に解決する。
 			pipeName ??= CupperPipe.StormCommandPipeName;
 
 			// CurrentUserOnly: 別ユーザーが同名パイプを立てた場合（なりすまし）に接続を拒否する。
 			using var client = new NamedPipeClientStream(
-				".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+				".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly, System.Security.Principal.TokenImpersonationLevel.Identification);
 
 			await client.ConnectAsync(connectTimeoutMs);
+
 
 			using var writer = new StreamWriter(client, leaveOpen: true) { AutoFlush = true };
 			using var reader = new StreamReader(client, leaveOpen: true);
@@ -386,113 +306,6 @@ namespace CupperCommand
 
 			return JsonSerializer.Deserialize<PipeResponse>(line)
 				?? PipeResponse.Failure("応答の解釈に失敗しました。");
-		}
-
-		// ───────── CupperService（OSS バックエンド） ─────────
-
-		/// <summary>CupperService を起動する（稼働中なら何もしない）。別ウィンドウ（ユーザランド）で起動。</summary>
-		private static async Task<int> ServiceStartAsync()
-		{
-			if (await IsServiceRunningAsync())
-			{
-				Console.WriteLine("受信サービスは既に起動しています。");
-				return 0;
-			}
-
-			var exe = ResolveServiceExe();
-			if (exe == null)
-			{
-				Console.Error.WriteLine("CupperService の実行ファイルが見つかりません（$ROOT\\bin\\service に配置、または開発出力をビルドしてください）。");
-				return 5;
-			}
-
-			try
-			{
-				Process.Start(new ProcessStartInfo
-				{
-					FileName = exe,
-					WorkingDirectory = Path.GetDirectoryName(exe) ?? Environment.CurrentDirectory,
-					UseShellExecute = true,   // 別ウィンドウ（ユーザランド・待受表示）で起動
-				});
-			}
-			catch (Exception ex)
-			{
-				Console.Error.WriteLine($"起動に失敗しました: {ex.Message}");
-				return 6;
-			}
-
-			for (int i = 0; i < 30; i++)
-			{
-				if (await IsServiceRunningAsync())
-				{
-					Console.WriteLine("受信サービスを起動しました。");
-					return 0;
-				}
-				await Task.Delay(300);
-			}
-			Console.WriteLine("受信サービスを起動しました（応答待機はタイムアウト）。");
-			return 0;
-		}
-
-		/// <summary>受信サービスへコマンドを送り、応答を表示する（未起動はメッセージ）。</summary>
-		private static async Task<int> ServiceSendAsync(string cmd, string notRunningMsg)
-		{
-			try
-			{
-				var res = await SendAsync(new PipeRequest { Cmd = cmd }, ConnectTimeoutMs, CupperPipe.ReceiveServicePipeName);
-				PrintResponse(res);
-				return res.Ok ? 0 : 1;
-			}
-			catch (TimeoutException)
-			{
-				Console.Error.WriteLine(notRunningMsg);
-				return 3;
-			}
-		}
-
-		/// <summary>受信サービスの状況を表示（未起動は Stopped）。</summary>
-		private static async Task<int> ServiceStatusAsync()
-		{
-			try
-			{
-				var res = await SendAsync(new PipeRequest { Cmd = "status" }, ConnectTimeoutMs, CupperPipe.ReceiveServicePipeName);
-				PrintResponse(res);
-				return res.Ok ? 0 : 1;
-			}
-			catch (TimeoutException)
-			{
-				var node = new JsonObject { ["app"] = "CupperService", ["status"] = "Stopped" };
-				Console.WriteLine(node.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
-				return 0;
-			}
-		}
-
-		private static async Task<bool> IsServiceRunningAsync()
-		{
-			try
-			{
-				var res = await SendAsync(new PipeRequest { Cmd = "ping" }, PingTimeoutMs, CupperPipe.ReceiveServicePipeName);
-				return res.Ok;
-			}
-			catch { return false; }
-		}
-
-		/// <summary>CupperService 実行ファイルを解決（同居 → $ROOT\bin\service → 開発相対）。</summary>
-		private static string? ResolveServiceExe()
-		{
-			var exeName = OperatingSystem.IsWindows() ? "CupperService.exe" : "CupperService";
-
-			var sibling = Path.Combine(AppContext.BaseDirectory, exeName);
-			if (File.Exists(sibling)) return sibling;
-
-			var home = Path.Combine(Cupper.Core.CupperHome.Root, "bin", "service", exeName);
-			if (File.Exists(home)) return home;
-
-			var dev = Path.GetFullPath(Path.Combine(
-				AppContext.BaseDirectory, "..", "..", "..", "..", "CupperService", "bin", "Debug", "net8.0", exeName));
-			if (File.Exists(dev)) return dev;
-
-			return null;
 		}
 
 		/// <summary>
@@ -616,11 +429,11 @@ namespace CupperCommand
 		/// <summary>
 		/// 暗号鍵（key.dat）の状態表示・エクスポート・インポート。PC 間移行用。
 		/// バックエンドを介さずローカルで鍵ストア（<c>$ROOT\Storm\dat\key.dat[.dpapi]</c>）を直接操作する。
-		/// 鍵パスは CupperStorm/CupperAgent/CupperService と共有（$ROOT\Storm\dat・storm_proc.dat と同じフォルダ）。
+		/// 鍵パスは CupperStorm/CupperAgent と共有（$ROOT\Storm\dat・storm_proc.dat と同じフォルダ）。
 		/// </summary>
 		private static int KeyCommand(string[] args)
 		{
-			// CupperStorm/CupperAgent/CupperService と共有の鍵ストア（$ROOT\Storm\dat\key.dat[.dpapi]）。
+			// CupperStorm/CupperAgent と共有の鍵ストア（$ROOT\Storm\dat\key.dat[.dpapi]）。
 			// Init には常に "key.dat"（.dpapi なし）を渡すこと。.dpapi 付きのパスを渡すと
 			// CryptoUtil が key.dat.dpapi.dpapi を探して鍵を新規生成し、既存鍵を壊す。
 			var keyDatPath = Path.Combine(Cupper.Core.CupperHome.For(Cupper.Core.CupperHome.Storm), "dat", "key.dat");
@@ -637,7 +450,7 @@ namespace CupperCommand
 					if (!string.IsNullOrEmpty(envKey)) { Console.WriteLine("ソース: 環境変数 CUPPERMAIL_ENCRYPTION_KEY（最優先）"); any = true; }
 					if (OperatingSystem.IsWindows() && File.Exists(dpapiPath)) { Console.WriteLine($"ソース: {dpapiPath}（DPAPI 保護）"); any = true; }
 					if (File.Exists(keyDatPath)) { Console.WriteLine($"ソース: {keyDatPath}（平文・未保護）"); any = true; }
-					if (!any) Console.WriteLine("ソース: 見つかりません（次回 CupperStorm/CupperService 起動時に新規生成されます）");
+					if (!any) Console.WriteLine("ソース: 見つかりません（次回 CupperStorm 起動時に新規生成されます）");
 					return 0;
 				}
 
@@ -655,7 +468,7 @@ namespace CupperCommand
 						|| File.Exists(keyDatPath);
 					if (!hasKey)
 					{
-						Console.Error.WriteLine(@"エクスポートする鍵が見つかりません（$ROOT\Storm\dat）。先に CupperStorm または CupperService を起動して鍵を生成してください。");
+						Console.Error.WriteLine(@"エクスポートする鍵が見つかりません（$ROOT\Storm\dat）。先に CupperStorm を起動して鍵を生成してください。");
 						return 1;
 					}
 					try
@@ -702,7 +515,7 @@ namespace CupperCommand
 						Directory.CreateDirectory(stormDir);
 						File.Copy(srcPath, keyDatPath, overwrite: true);
 						Console.WriteLine($"鍵を取り込みました: {keyDatPath}");
-						Console.WriteLine("この PC で CupperStorm または CupperService を一度起動すると、DPAPI 保護（key.dat.dpapi）へ自動移行されます。");
+						Console.WriteLine("この PC で CupperStorm を一度起動すると、DPAPI 保護（key.dat.dpapi）へ自動移行されます。");
 						return 0;
 					}
 					catch (Exception ex)
@@ -721,38 +534,27 @@ namespace CupperCommand
 
 		/// <summary>
 		/// メールDB のスキーマ初期化/マイグレーションをバックエンド無しで実行する。
-		/// 通常は CupperService の起動時に自動で走るが、サービスを起動せずに DB を用意したい場合や、
+		/// 通常は CupperStorm の起動時に自動で走るが、サービスを起動せずに DB を用意したい場合や、
 		/// <c>CUPPER_MAILDB</c> で切り替えた先の DB を先に整えたい場合に単体で実行する。冪等。
 		///
 		/// 単一ライタの不変条件を守るため、メールDB 単位の Mutex
-		/// （<see cref="CupperSingleInstance.ForMailDb"/>。CupperService も同じ名前で取る）を
+		/// （<see cref="CupperSingleInstance.ForMailDb"/>。CupperStorm も同じ名前で取る）を
 		/// 取得できたときだけ実行する。取得できない＝その DB を握っているプロセスがいる状態であり、
 		/// 多重ライタは DB をサイレントに破壊して復旧手段が無いため、何もせず終了する。
 		///
 		/// 標準出力は他のコマンドと同じく JSON のみに保つ（<c>CpLog</c> は初期化しない）。
-		/// 詳細なマイグレーションログが要る場合は CupperService 経由で実行すること。
+		/// 詳細なマイグレーションログが要る場合は CupperStorm 経由で実行すること。
 		/// </summary>
 		private static int DbMigrateCommand()
 		{
 			var dbPath = Cupper.Data.MailDbConnection.MailDbFilePath;
 			var existedBefore = File.Exists(dbPath);
 
-			using var dbLock = new Mutex(initiallyOwned: false, CupperSingleInstance.ForMailDb(dbPath));
-			bool acquired;
-			try
-			{
-				acquired = dbLock.WaitOne(TimeSpan.Zero);
-			}
-			catch (AbandonedMutexException)
-			{
-				// 前の所有者が Mutex を解放せずに落ちた。所有権はこの呼び出しへ移っている。
-				acquired = true;
-			}
-
+			using var dbLock = new Mutex(false, CupperSingleInstance.ForMailDb(dbPath), out bool acquired);
 			if (!acquired)
 			{
 				Console.Error.WriteLine($"このメールDB を使用中のプロセスがあります: {dbPath}");
-				Console.Error.WriteLine("CupperService / CupperStorm を停止してから実行してください（`cupper service stop`）。");
+				Console.Error.WriteLine("CupperStorm を停止してから実行してください（`cupper service stop`）。");
 				return 7;
 			}
 
@@ -776,10 +578,6 @@ namespace CupperCommand
 				Console.Error.WriteLine($"スキーマの初期化に失敗しました: {ex.Message}");
 				return 1;
 			}
-			finally
-			{
-				dbLock.ReleaseMutex();
-			}
 		}
 
 		/// <summary>args から "--name value" の value を取り出す（無ければ null）。</summary>
@@ -802,6 +600,7 @@ namespace CupperCommand
 		{
 			Console.WriteLine("cupper - Cupper ローカルコマンド CLI");
 			Console.WriteLine();
+			Console.WriteLine("  cupper service start|stop|status （CupperStorm 制御の互換コマンド）");
 			Console.WriteLine("使い方:");
 			Console.WriteLine("  cupper <command> [json-args]");
 			Console.WriteLine();
