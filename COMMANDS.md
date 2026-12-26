@@ -72,19 +72,43 @@ AI が自己検証する際の正コマンドと、`cupper` CLI / 運用コマ�
 | `cupper account edit <id> [--任意項目...]` | 指定した項目だけを変更（受信方式 `--recv` は変更不可） |
 | `cupper account remove <id> -y` | 削除（受信済みメールは残る） |
 | `cupper account test <id>` | 受信/送信サーバへの接続・認証テスト（メールの取得・送信はしない） |
-| `cupper account options <id> [--set key=value ...]` | 保存期限/表示/列設定等の取得・変更（未実装） |
+| `cupper account options <id> [--set key=value ...]` | 保存期限・表示・署名の設定を表示。`--set` を付けると、指定した項目だけを変更 |
 
 - `--password` は値を省略すると、画面に表示せずに入力を求める（リダイレクト時は標準入力の1行を読む）。値を直接書くとコマンド履歴に残る。
 - SSL の方式は `ssl`（値を省略した場合）/ `starttls` / `auto` / `none`。追加時の既定は受信が `ssl`（IMAP 993・POP3 995）、送信が `starttls`（587）。方式だけを変えると、ポートもその方式の標準になる。
 - ログイン名には受信・送信ともメールアドレスとパスワードを使う。`--user` / `--smtp-user` はメールアドレスと同じ値だけを受け付け、送信専用のパスワードには対応しない。
 - 追加したアカウントは次の定期受信から受信する。起動中の CupperAgent の画面には、アカウントを読み直すまで反映されない。
 
+`account options` の項目（`--set` は `--set a=1 b=2` とも `--set a=1 --set b=2` とも書ける）:
+
+| 項目 | 値 |
+| :--- | :--- |
+| `saving` | メールサーバーに残すメール。`by-date`（`saving-days` 日を過ぎたら削除）/ `by-count`（新しい `saving-mails` 通だけ残す）/ `starred`（スター付きだけ残す）/ `none`（残さない） |
+| `saving-days` / `saving-mails` | 0〜100。0 は削除しない |
+| `junk-days` | 迷惑メールを自動で削除するまでの日数。0〜365。0 は削除しない（削除は CupperAgent が行う） |
+| `view-format` | 本文の表示形式。`text` / `html` |
+| `header-fields` | メール詳細に表示する項目（カンマ区切り）。`subject` `from` `to` `cc` `date` `message_id` `reply_to` `return_path` `list_id` `references` `in_reply_to` `x_priority` `importance` |
+| `list-columns` | メール一覧の列（カンマ区切り・表示順）。`starred` `id` `subject` `from` `to` `date` と、拡張属性の `attr:<属性ID>` |
+| `signature` | 署名。改行を含められる。`signature=` で消去 |
+
+- メールサーバーや迷惑メールの自動削除につながる変更には `-y` が必要。付けない場合は、何が削除されるかを表示して中止する。
+- 誤りのある項目が1つでもあれば、何も変更しない。
+
 ## receive（受信 POP3/IMAP）
 | コマンド | 役割 |
 | :--- | :--- |
 | `cupper receive --account <id>` / `--all` | 単発受信（1サイクル。ヘッダ先行同期＋本文/添付はオンデマンド）。✅実装 |
-| `cupper receive --account <id> --full` | 本文/添付まで取得（⬜） |
+| `cupper receive --account <id> --full` / `--all --full` | 受信した後、本文が未取得のメール（以前に受信した分を含む）の本文と添付まで取得する。✅実装 |
 | `cupper sync-log list [--account <id>] [--limit <n>]` | 受信サイクルのサマリ（`sync_logs`）（⬜） |
+
+受信に失敗したアカウント（接続・認証の失敗、オフライン）があれば、理由を表示して終了コード 1 を返す。`--all` では残りのアカウントの受信を続け、最後にまとめて報告する。
+
+`--full` の動作:
+
+- 結果は `received`（新着）、`bodies`（本文を保存した件数）、`remaining`（未取得のまま残った件数）、`timedOut`、`note` で返す。
+- 約4分で区切る。`timedOut` が true なら、もう一度実行すると続きから取得する。
+- 次のメールは取得できず `remaining` に残る: サーバーから消えたメール、IMAP の受信トレイ以外（送信済み・迷惑メール）にあるメール。ごみ箱のメールは対象に含めない。
+- 受信に失敗したアカウントは、本文の取得へ進まない。
 
 > Agent 終了後の定期受信には、Storm 側のバックグラウンド受信機能が必要。
 
@@ -113,11 +137,14 @@ AI が自己検証する際の正コマンドと、`cupper` CLI / 運用コマ�
 | コマンド | 役割 |
 | :--- | :--- |
 | `cupper send newmail [--dry-run] [-y]` | **作成中の新規メールを DB 保存＋SMTP送信**。成功で送信済みフォルダにコピー保存（`is_sent`）し、作成状態をクリア。`--dry-run` は送信前バリデーションのみ（実送信しない） |
-| `cupper send --account <id> --eml <file.eml>` | 既製 .eml を一発送信（自動化用） |
+| `cupper send --account <id> --eml <file.eml> [--dry-run]` ✅ | 既製 .eml をそのまま送信（自動化用） |
 | `cupper send --account <id> --to <a,..> --subject <s> --body <text\|->` | 引数一発送信（スクリプト用の最小形）。`--body` は本文テキストまたは `-`（標準入力） |
 | `cupper send --account <id> --to <a,..> --subject <s> --body-file <path>` | ファイルの内容を本文として送信（ファイル指定は `--body-file` のみ。`--body` にパスを渡すとエラー） |
 
 - 送信前バリデーション（差出/宛先/件名の必須・宛先書式）に失敗したら送信せずエラー。`cid:` 添付はファイル名ベースで解決（HTML本文から参照ありはインライン、未参照は通常添付）。
+- 一発送信も `--dry-run` を付けると、内容を検査するだけで送信しない。
+- `--eml` は、宛先（To / Cc / Bcc）・件名・本文・添付に .eml の内容を使う。`--to` などとは併用できない。差出人は `--account` のアドレスと同じでなければ送信しない（From がなければ補う）。Bcc の宛先にも届き、ヘッダーには残らない。ファイルの上限は 50 MB。
+- `--eml` で Date と Message-ID がない場合は補う。ある場合は変えないため、同じファイルを2回送ると同じ Message-ID のメールになる。
 
 ## mail（一覧・本文・状態） ⬜
 | コマンド | 役割 |
@@ -132,12 +159,18 @@ AI が自己検証する際の正コマンドと、`cupper` CLI / 運用コマ�
 
 > ℹ️ `mail move`（フォルダ移動）は**仕様から廃止**（2026-07-26）。Cupper のフォルダはすべて「フィルタで見えるメールが決まるビュー」であり、メールを物理的に動かす操作は持たない。手動分類は属性付与（`attr set`）＋属性を条件にしたビューフォルダで行う。
 
-## attachment（添付） ⬜
+## attachment（添付）
 | コマンド | 役割 |
 | :--- | :--- |
-| `cupper attachment list <mail-id>` | 添付一覧（名前/種別/サイズ/スキャン状態） |
-| `cupper attachment save <mail-id> (--index <n>\|--all) --out <dir>` | 保存 |
-| `cupper attachment scan <mail-id> [--index <n>]` | ウイルススキャン（AMSI/Defender・`scan_status` 更新） |
+| `cupper attachment list <mail-id>` | 添付一覧（番号/名前/種別/サイズ/スキャン状態） |
+| `cupper attachment save <mail-id> (--index <n>\|--all) --out <dir>` | 保存（フォルダが無ければ作る。既存ファイルは上書きしない） |
+| `cupper attachment scan <mail-id> [--index <n>]` | ウイルススキャン（`scan_status` 更新。スキャナは Pro 版の CupperStorm が提供） |
+
+- `--index` は `attachment list` が返す番号（1 から）。
+- 本文が未取得のメールは、サーバーから本文と添付を取得して DB に保存してから実行する。取得できなければエラーにする。
+- `save` で同名のファイルがある場合は `名前 (2).拡張子` のように番号を付ける。ファイル名に使えない文字は `_` に置き換える。
+- `save` は、スキャナが使える場合に未スキャンの添付を先にスキャンする。検出済み（`Detected`）の添付が対象に含まれるときは、1件も保存せずエラーにする。スキャナが無い場合は `NotScanned` のまま保存する。
+- `scanStatus` は `NotScanned` / `Clean` / `Detected`。判定済みの添付は再スキャンせず、保存済みの結果を返す。スキャナが無い、または判定できなかった場合はエラーにする。
 
 ## folder（フォルダ階層の参照） ⬜
 | コマンド | 役割 |
@@ -186,21 +219,44 @@ AI が自己検証する際の正コマンドと、`cupper` CLI / 運用コマ�
 | :--- | :--- |
 | `cupper search "<query>" [--account <id>\|--all] [--limit <n>] [--format ...]` | 全文検索（表記ゆれ正規化・複数語AND・横断）。ヒット箇所を返す |
 
-## db / key / config / reputation（メンテ・基盤） ⬜
+## db / key / config / reputation / log（メンテ・基盤）
 | コマンド | 役割 |
 | :--- | :--- |
 | `cupper db migrate` ✅ | スキーマ初期化/マイグレーション（**バックエンド不要**・冪等。応答 `{ path, created, elapsedMs }`） |
-| `cupper db backup --out <file>` / `cupper db restore <file>` | バックアップ/復元 |
+| `cupper db backup --out <file>` ✅ | メールDB を1ファイルに書き出す（要バックエンド起動。受信中も実行できる）。応答 `{ path, bytes, elapsedMs }`。既存のファイルは上書きしない |
+| `cupper db restore <file> -y` ✅ | メールDB をバックアップの内容に置き換える（**バックエンドの停止が必要**）。応答 `{ path, restoredFrom, previousDb, elapsedMs }`。`-y` がなければ対象を表示して中止する |
 | `cupper db vacuum` ✅ | DB を最適化して実ディスクを回収（本文圧縮後の縮小。要バックエンド起動） |
 | `cupper db stats` ✅ | DB サイズ/空きページ/本文圧縮済み件数（回収要否の判断用。要バックエンド起動） |
 | `cupper key status` | キーストア状態（DPAPI 保護状況） |
 | `cupper key export --out <file>` | 平文鍵の書き出し（別PC移行用＝`ExportPlainKey`） |
 | `cupper key import <file>` | 鍵の取り込み |
-| `cupper config get <key>` / `cupper config set <key> <value>` | バックエンド設定の取得/変更 |
-| `cupper config path` | 設定/DB/ログの実パス表示 |
+| `cupper config get [<key>]` ✅ | CupperStorm の設定を表示する（**バックエンド不要**）。応答 `{ key, value, isDefault }`、項目を省くと全項目の配列 |
+| `cupper config set <key> <value\|--default>` ✅ | 設定を変更する（**バックエンド不要**）。CupperStorm の再起動後に有効。`--default` で既定値に戻す |
+| `cupper config path` ✅ | 設定/DB/ログの実パス表示（**バックエンド不要**）。応答 `{ root, config, configExists, mailDb, logs }` |
 | `cupper reputation update` ✅ | 評判DB（`reputation.db`）の更新DL（Pro スキャナ経由。OSS 単体は案内応答） |
 | `cupper reputation check <domain\|url>` ✅ | ドメイン/URL の評判照会（OSS 単体は Unknown） |
-| `cupper log tail [--type pop3\|imap\|smtp] [--lines <n>]` | プロトコル診断ログの追尾 |
+| `cupper log tail [--type pop3\|imap\|smtp] [--lines <n>] [--follow]` ✅ | CupperStorm のログの末尾を表示する（**バックエンド不要**）。既定は50行、上限は10000行。`--follow` は Ctrl+C まで続きを表示する |
+
+`config` の項目（設定ファイルは `$ROOT\Storm\config\cupperstorm.json`。ファイル内のほかの項目は変更しない）:
+
+| 項目 | 既定値 | 値 |
+| :--- | :--- | :--- |
+| `LogDirectory` | `$ROOT\Storm\logs` | ログのフォルダ |
+| `Server.Ports.AsCommand` | `65498` | 待ち受けポート。`45441,45442` や `49500-49599` のように複数の候補も指定できる |
+| `Server.Ports.AsService` | `65498` | Windows サービスとして起動した場合の待ち受けポート |
+| `Logging.LogLevel.Default` | `Information` | `Trace` / `Debug` / `Information` / `Warning` / `Error` / `Critical` / `None` |
+
+`log tail` の注意:
+
+- `--type` を省くと CupperStorm 全体のログ、指定するとその通信だけのログを表示する。CupperAgent が書くログは対象外。
+- 出力は JSON ではなく、ログの行そのもの。メールアドレスや件名を含むことがあるため、他者へ渡す前に確認する。
+
+`db backup` / `db restore` の注意:
+
+- バックアップには、メールの本文と添付、アカウントの設定（パスワードは暗号化済み）が入る。保管場所のアクセス権に注意する。
+- 暗号鍵（`key.dat`）は含まない。別の PC で復元する場合は、`key export` で書き出した鍵も取り込む。鍵が違うと、保存済みのパスワードを読めない。
+- `restore` は、CupperAgent を終了し、`cupper stop` で CupperStorm を停止してから実行する。使用中なら何も変更せずに中止する。
+- `restore` はバックアップの複製を検査してから差し替える。元のDB は `cupper_mail.db.before-restore-<日時>` として残り、自動では削除しない。
 
 - `db migrate` は `key` 群と同じくローカル完結で、CupperStorm を起動せずに実行できる。対象 DB は `CUPPER_MAILDB` があればそのパス、無ければ `$ROOT\DB\cupper_mail.db`。
 - ただし**その DB を使用中のプロセスがあるときは実行しない**（終了コード `7`）。メールDB 単位の排他名（CupperStorm が起動時に取るものと同じ）を取得できた場合だけ走る。多重ライタは DB をサイレントに破壊するため。

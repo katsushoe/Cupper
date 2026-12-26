@@ -81,22 +81,27 @@ namespace CupperCommand
 				}
 			}
 
-			// 暗号鍵の状態表示・PC 間移行（バックエンド不要・ローカルの鍵ストアを直接操作）。
-			if (cmd == "key" || (cmd == "db" && args.Length >= 2 && args[1].Equals("migrate", StringComparison.OrdinalIgnoreCase)))
+			// DB ファイルを直接扱う動作（バックエンドの停止中にだけ実行できる）
+			var localDb = cmd == "db" && args.Length >= 2 ? args[1].Trim().ToLowerInvariant() : string.Empty;
+
+			// 暗号鍵・設定・ログ・DB ファイルを直接扱うコマンド（バックエンド不要）は、対象の $ROOT を先に決める。
+			if (cmd is "key" or "config" or "log" || localDb is "migrate" or "restore")
 			{
 				var storm = StormInstallation.Resolve();
 				if (storm != null)
 					Cupper.Core.CupperHome.SetRoot(StormInstallation.RootOf(storm));
 				else if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("CUPPER_HOME")))
-					throw new InvalidOperationException("対象の DB と鍵を特定するため CUPPER_HOME を設定してください。");
+					throw new InvalidOperationException("対象の Cupper を特定するため CUPPER_HOME を設定してください。");
 			}
 			if (cmd == "key") return KeyCommand(args);
+			if (cmd == "config") return ConfigCommand.Run(args);
+			if (cmd == "log") return await LogCommand.RunAsync(args);
 
-			// スキーマ初期化/マイグレーション（バックエンド不要・ローカルの DB を直接開く）。
-			// db 群の他の動作（vacuum/stats）は DB 単独所有者であるバックエンドへ委譲するため、
-			// migrate だけをここで横取りする。
-			if (cmd == "db" && args.Length >= 2 && args[1].Trim().ToLowerInvariant() == "migrate")
-				return DbMigrateCommand();
+			// スキーマ初期化/マイグレーションと、バックアップからの復元（バックエンド不要・ローカルの DB を直接開く）。
+			// db 群の他の動作（vacuum/stats/backup）は DB 単独所有者であるバックエンドへ委譲するため、
+			// この2つだけをここで横取りする。
+			if (localDb == "migrate") return DbMigrateCommand();
+			if (localDb == "restore") return DbRestoreCommand.Run(args);
 
 			// データコマンドは CupperStorm（単一バックエンド＝DB所有・単一ライタ）へ取り次ぐ。
 			// CupperStorm が起動していなければエラー。
@@ -401,7 +406,7 @@ namespace CupperCommand
 		// データコマンドの群（"群 動作" 形式）。search のみ動作なし。
 		// db（vacuum/stats 等の DB メンテ）も backend へ委譲する（DB 単独所有者が実行）。
 		private static readonly HashSet<string> DataGroups = new(StringComparer.OrdinalIgnoreCase)
-			{ "account", "mail", "folder", "view", "attr", "sync-log", "newmail", "send", "receive", "tasks", "db", "reputation" };
+			{ "account", "mail", "attachment", "folder", "view", "attr", "sync-log", "newmail", "send", "receive", "tasks", "db", "reputation" };
 
 		/// <summary>
 		/// データコマンドをパイプ要求へ変換する。
@@ -436,7 +441,10 @@ namespace CupperCommand
 				if (t.StartsWith("--"))
 				{
 					var key = t.Substring(2);
-					if (i + 1 < list.Count && !list[i + 1].StartsWith("--"))
+					// 2回目以降の --set は、前の値を上書きして失わないよう位置引数として渡す。
+					if (key == "set" && dict.ContainsKey(key) && i + 1 < list.Count && !list[i + 1].StartsWith("--"))
+						dict[$"_{++pos}"] = list[++i];
+					else if (i + 1 < list.Count && !list[i + 1].StartsWith("--"))
 						dict[key] = list[++i];
 					else
 						dict[key] = "true";
@@ -655,12 +663,42 @@ namespace CupperCommand
 			Console.WriteLine("  account edit <id> [変更する項目だけ指定]   （受信方式 --recv は変更不可）");
 			Console.WriteLine("  account test <id>                      受信・送信サーバーへの接続と認証を確かめる");
 			Console.WriteLine("  account remove <id> -y                 アカウントを削除する（受信済みメールは残る）");
+			Console.WriteLine("  account options <id> [--set 項目=値 ...]  保存期限・表示・署名の設定を表示／変更する");
+			Console.WriteLine("              項目: saving / saving-days / saving-mails / junk-days / view-format / header-fields / list-columns / signature");
+			Console.WriteLine("              メールの自動削除につながる変更には -y が必要");
 			Console.WriteLine("  方式は ssl（値を省略した場合）/ starttls / auto / none。--password は値を省略すると入力を求める");
+			Console.WriteLine();
+			Console.WriteLine("受信（要バックエンド起動）:");
+			Console.WriteLine("  receive --account <id> | --all         1回だけ受信する（本文と添付は開いたときに取得）");
+			Console.WriteLine("  receive --account <id> | --all --full  本文が未取得のメールの本文と添付まで取得する");
+			Console.WriteLine("              約4分で区切る。残った場合は、もう一度実行すると続きから取得する");
+			Console.WriteLine();
+			Console.WriteLine("送信（要バックエンド起動）:");
+			Console.WriteLine("  send --account <id> --to <宛先,..> --subject <件名> --body <本文|-> | --body-file <ファイル>");
+			Console.WriteLine("  send --account <id> --eml <ファイル.eml>   .eml の宛先・件名・本文・添付をそのまま送る");
+			Console.WriteLine("  --dry-run を付けると、内容を検査するだけで送信しない");
+			Console.WriteLine();
+			Console.WriteLine("添付ファイル（要バックエンド起動）:");
+			Console.WriteLine("  attachment list <mailId>               番号・名前・種別・サイズ・スキャン状態を表示");
+			Console.WriteLine("  attachment save <mailId> --index <n>|--all --out <フォルダ>   保存する（既存ファイルは上書きしない）");
+			Console.WriteLine("  attachment scan <mailId> [--index <n>] ウイルススキャン（スキャナは Pro 版の CupperStorm が必要）");
+			Console.WriteLine("  本文が未取得のメールは、サーバーから本文と添付を取得して保存してから実行する");
 			Console.WriteLine();
 			Console.WriteLine("DB メンテナンス:");
 			Console.WriteLine("  db migrate                    スキーマ初期化/マイグレーション（バックエンド不要・冪等）");
+			Console.WriteLine("  db backup --out <ファイル>    メールDB を1ファイルに書き出す（要バックエンド起動・受信中も可）");
+			Console.WriteLine("  db restore <ファイル> -y      バックアップの内容に戻す（CupperAgent の終了と CupperStorm の停止が必要）");
+			Console.WriteLine("                                現在の DB は同じフォルダに別名で残す。暗号鍵は含まない（key export を使う）");
 			Console.WriteLine("  db vacuum                     DB を最適化して実ディスクを回収（要バックエンド起動）");
 			Console.WriteLine("  db stats                      DB サイズ/空きページ/本文圧縮済み件数を表示（要バックエンド起動）");
+			Console.WriteLine();
+			Console.WriteLine("設定とログ（ローカル完結・バックエンド不要）:");
+			Console.WriteLine("  config get [項目]             CupperStorm の設定を表示");
+			Console.WriteLine("  config set <項目> <値>        設定を変更（CupperStorm の再起動後に有効。--default で既定値に戻す）");
+			Console.WriteLine("              項目: LogDirectory / Server.Ports.AsCommand / Server.Ports.AsService / Logging.LogLevel.Default");
+			Console.WriteLine("  config path                   設定・DB・ログの実際の場所を表示");
+			Console.WriteLine("  log tail [--type pop3|imap|smtp] [--lines <n>] [--follow]");
+			Console.WriteLine("              CupperStorm のログの末尾を表示（既定50行）。--follow は Ctrl+C まで続きを表示");
 			Console.WriteLine();
 			Console.WriteLine("評判スキャン（Pro スキャナ必須。OSS 単体は案内/Unknown 応答）:");
 			Console.WriteLine("  reputation update             評判DB（reputation.db）を配布元から更新");

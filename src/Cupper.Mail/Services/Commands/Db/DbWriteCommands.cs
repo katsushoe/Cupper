@@ -550,6 +550,9 @@ WHERE ""account_type"" = @account_type AND ""account_id"" = @account_id
 
 		public override string Name => "SaveAccountOptions";
 
+		/// <summary>利用者が完了を待つ保存のため、受信メールの大量保存より先に処理する（<see cref="SaveAccountUnitCommand"/> と同じ）。</summary>
+		public override CommandPriority Priority => CommandPriority.High;
+
 		protected override Task<long> RunAsync(OpenedConnection conn, CancellationToken ct)
 			=> _dbOptions.SaveAsync(conn, _dto, ct);
 	}

@@ -19,7 +19,7 @@ namespace Cupper.App
 	/// 書き込みは DB writer プロセッサ（<see cref="DbWriterProcessor"/>）へ直列化し、
 	/// 読み取りは短命の接続で直接行う（WAL の並行読みを活かす）。
 	/// </summary>
-	public class CupperFacade
+	public partial class CupperFacade
 	{
 		private readonly AccountManager _accountManager;
 		private readonly IDbMailService _dbMail;
@@ -37,6 +37,7 @@ namespace Cupper.App
 		private readonly IDbSyncLogService _dbSyncLog;
 		private readonly ISmtpService _smtp;
 		private readonly SmtpSendProcessor _smtpSender;
+		private readonly IAttachmentScanner _attachmentScanner;
 		/// <summary>ビュー条件の継承解決・保存前検証（接続注入。Cupper.Mail 側に置いて GUI/CLI で共通化する）。</summary>
 		private readonly ViewFolderRuleService _viewRules;
 
@@ -61,7 +62,8 @@ namespace Cupper.App
 			DbWriterProcessor dbWriter,
 			IDbSyncLogService dbSyncLog,
 			ISmtpService smtp,
-			SmtpSendProcessor smtpSender)
+			SmtpSendProcessor smtpSender,
+			IAttachmentScanner? attachmentScanner = null)
 		{
 			_accountManager = accountManager;
 			_dbMail = dbMail;
@@ -79,6 +81,7 @@ namespace Cupper.App
 			_dbSyncLog = dbSyncLog;
 			_smtp = smtp;
 			_smtpSender = smtpSender;
+			_attachmentScanner = attachmentScanner ?? new NullAttachmentScanner();
 			_viewRules = new ViewFolderRuleService(dbFolder, dbFolderRule, dbMailAttribute);
 		}
 
@@ -114,6 +117,24 @@ namespace Cupper.App
 				?? throw new InvalidOperationException($"アカウントが見つかりません (ID={accountId})。");
 			var result = await _smtp.SendAsync(account.BaseAccount, account.SmtpAccount, message, null, cancellationToken);
 			PostSentCopy(account, message, result.OriginHash, result.MessageId);
+		}
+
+		/// <summary>
+		/// .eml ファイルを指定アカウントから送信し、成功したら送信済みコピーを保存する。
+		/// 送信できない内容なら <see cref="FormatException"/>、送信失敗時は例外（いずれも保存は行わない）。
+		/// <paramref name="dryRun"/> が true なら検査だけを行い、サーバーへ接続しない。戻り値は .eml の内容と送信済みコピー。
+		/// </summary>
+		public async Task<(OutgoingEml Eml, EmailDTO SentCopy)> SendEmlAndSaveSentAsync(AccountDTO account, string path, bool dryRun = false, CancellationToken cancellationToken = default)
+		{
+			var eml = await OutgoingEml.LoadAsync(path, account.BaseAccount, cancellationToken);
+			// 控えは送信前に作る。送信後に作ると、読み取れない添付などで失敗したときに、送信済みなのにエラーになる。
+			var copy = await eml.ToSentCopyAsync(account);
+			if (dryRun) return (eml, copy);
+
+			var result = await _smtp.SendEmlAsync(account.BaseAccount, account.SmtpAccount, eml, cancellationToken);
+			copy = copy with { OriginHash = result.OriginHash };
+			_dbWriter.Post(new SaveMailUnitCommand(copy, account.BaseAccount.AccountName, _dbMail, _dbField, _dbAttachment));
+			return (eml, copy);
 		}
 
 		/// <summary>送信メッセージを「送信済み」フォルダ用 EmailDTO にして writer へ投げる（投げっぱなし）。</summary>
@@ -304,6 +325,50 @@ namespace Cupper.App
 		public Task<bool> UpdateAttachmentScanStatusAsync(long attachmentId, int status)
 			=> _dbWriter.Enqueue("UpdateAttachmentScanStatus",
 				(conn, ct) => _dbAttachment.UpdateScanStatusAsync(conn, attachmentId, status, ct));
+
+		/// <summary>添付のウイルススキャンが利用可能か（スキャナが注入され、実行できる状態か）。</summary>
+		public bool IsAttachmentScanAvailable => _attachmentScanner.IsAvailable;
+
+		/// <summary>添付1件をスキャンし、判定できた場合だけ結果を保存する。</summary>
+		public async Task<EnumAttachmentScanStatus> ScanAttachmentAsync(
+			AttachmentDto attachment, byte[] content, CancellationToken cancellationToken = default)
+		{
+			var status = await _attachmentScanner.ScanAsync(attachment.FileName, content, cancellationToken).WaitAsync(cancellationToken);
+			if (status != EnumAttachmentScanStatus.NotScanned)
+				await UpdateAttachmentScanStatusAsync(attachment.ID, (int)status);
+			return status;
+		}
+
+		/// <summary>
+		/// メールの添付を保存順（ID 順）で返す。メールが無ければ null。
+		/// 本文が未取得なら、サーバーから取得して保存し終えてから読む。
+		/// </summary>
+		/// <exception cref="InvalidOperationException">本文が未取得で、サーバーからも取得できない。</exception>
+		public async Task<List<AttachmentDto>?> GetMailAttachmentsAsync(int mailId, CancellationToken cancellationToken = default)
+		{
+			EmailDTO? mail;
+			using (var conn = MailDbConnection.OpenConnection())
+				mail = await _dbMail.GetByIdAsync(conn, mailId, cancellationToken);
+			if (mail == null) return null;
+
+			if (!mail.BodyFetched)
+			{
+				var full = await FetchBodyFromServerAsync(mail, cancellationToken);
+				if (full == null)
+				{
+					cancellationToken.ThrowIfCancellationRequested();
+					throw new InvalidOperationException($"本文が未取得のメールで、サーバーからも取得できないため、添付を確認できません (ID={mailId})。");
+				}
+				await _dbWriter.Enqueue(NewSaveBodyOnDemand(mail.ID, full)).WaitAsync(cancellationToken);
+			}
+
+			using (var conn = MailDbConnection.OpenConnection())
+			{
+				var stored = await _dbAttachment.GetByMailIdAsync(conn, mailId, cancellationToken);
+				stored.Sort((a, b) => a.ID.CompareTo(b.ID));
+				return stored;
+			}
+		}
 
 		/// <summary>迷惑メール判定結果（0=未判定/1=正常（判定済み）/2=スパム）を保存する（writer 経由）。</summary>
 		public Task<bool> SetMailSpamStatusAsync(long mailId, int status)
@@ -748,17 +813,31 @@ namespace Cupper.App
 			// 既に本文取得済みならそのまま返す（添付込み）
 			if (mail.BodyFetched) return mail;
 
-			// アカウントの認証情報を取得
-			var account = _accountManager.GetAccountById((int)mail.AccountID);
-			if (account == null || string.IsNullOrEmpty(mail.Pop3Uid))
-				return mail; // 取得できない場合はヘッダーのみ返す
+			var full = await FetchBodyFromServerAsync(mail, cancellationToken);
+			if (full == null) return mail; // 取得できない場合はヘッダーのみで表示
 
-			// サーバから本文・添付を取得（オンデマンド）。
-			// 取得に失敗（通信エラー・UID消失等）してもヘッダーで開けるよう、例外はここで握ってログする。
-			EmailDTO? full;
+			// DB へ本文・添付を保存（表示は full を即返すため、保存は writer へ投げっぱなし）
+			_dbWriter.Post(NewSaveBodyOnDemand(mail.ID, full));
+
+			// 本文込みで返す（表示用）
+			return full;
+		}
+
+		private SaveBodyUnitCommand NewSaveBodyOnDemand(long mailId, EmailDTO full)
+			=> new("SaveBodyOnDemand", mailId, full.TextBody, full.HtmlBody, full.OriginHash, full.Attachments, _dbMail, _dbAttachment);
+
+		/// <summary>
+		/// サーバーから本文・添付を取得する（保存はしない）。
+		/// 取得に失敗（通信エラー・UID消失等）してもヘッダーで開けるよう、例外はログして null を返す。
+		/// </summary>
+		private async Task<EmailDTO?> FetchBodyFromServerAsync(EmailDTO mail, CancellationToken cancellationToken)
+		{
+			var account = _accountManager.GetAccountById((int)mail.AccountID);
+			if (account == null || string.IsNullOrEmpty(mail.Pop3Uid)) return null;
+
 			try
 			{
-				full = account.BaseAccount.AccountType == EnumAccountType.IMAP
+				return account.BaseAccount.AccountType == EnumAccountType.IMAP
 					? await _imap.FetchMailBodyAsync(
 						mail.AccountID, account.BaseAccount, account.ImapAccount, mail.Pop3Uid, cancellationToken)
 					: await _pop3.FetchMailBodyAsync(
@@ -766,17 +845,9 @@ namespace Cupper.App
 			}
 			catch (Exception ex)
 			{
-				CpLog.Err($"本文オンデマンド取得に失敗しました (mailId={mailId}): {ex.Message}", ex);
-				return mail; // ヘッダーのみで表示
+				CpLog.Err($"本文オンデマンド取得に失敗しました (mailId={mail.ID}): {ex.Message}", ex);
+				return null;
 			}
-			if (full == null) return mail;
-
-			// DB へ本文・添付を保存（表示は full を即返すため、保存は writer へ投げっぱなし）
-			_dbWriter.Post(new SaveBodyUnitCommand(
-				"SaveBodyOnDemand", mail.ID, full.TextBody, full.HtmlBody, full.OriginHash, full.Attachments, _dbMail, _dbAttachment));
-
-			// 本文込みで返す（表示用）
-			return full;
 		}
 
 		/// <summary>

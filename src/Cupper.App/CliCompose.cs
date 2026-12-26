@@ -223,7 +223,7 @@ namespace Cupper.App
 		{
 			var accId = I(args, "account");
 			if (accId == null) return PipeResponse.Failure("--account が必要です。");
-			if (S(args, "eml") != null) return PipeResponse.Failure(".eml 送信（--eml）は未対応です（次スライス）。");
+			if (S(args, "eml") != null) return await SendEmlAsync(accId.Value, args!);
 
 			var msg = new SendMessageDTO
 			{
@@ -236,10 +236,47 @@ namespace Cupper.App
 			};
 			var err = Validate(accId, msg);
 			if (err != null) return PipeResponse.Failure(err);
+			if (Flag(args, "dry-run"))
+				return PipeResponse.Success(new { dryRun = true, ok = true, accountId = accId, to = msg.To, subject = msg.Subject });
 
 			try { await App.SendAndSaveSentAsync(accId.Value, msg); }
 			catch (Exception ex) { return PipeResponse.Failure($"送信に失敗しました: {ex.Message}"); }
 			return PipeResponse.Success(new { sent = true, accountId = accId, to = msg.To, subject = msg.Subject });
+		}
+
+		/// <summary>.eml ファイルをそのまま送信する。宛先・件名・本文は .eml の内容だけを使う。</summary>
+		private static async Task<PipeResponse> SendEmlAsync(int accountId, Dictionary<string, object> args)
+		{
+			// 併用された --to などを黙って無視すると、意図と違う宛先へ送ることになるため拒否する。
+			var extra = args.Keys.FirstOrDefault(k => k is not ("account" or "eml" or "dry-run" or "yes"));
+			if (extra != null)
+				return PipeResponse.Failure(extra.StartsWith('_')
+					? $"余分な引数があります: {S(args, extra)}"
+					: $"--{extra} は --eml と一緒に指定できません（宛先・件名・本文は .eml の内容を使います）。");
+			var path = S(args, "eml");
+			if (string.IsNullOrWhiteSpace(path) || path == "true") return PipeResponse.Failure("--eml に .eml ファイルのパスを指定してください。");
+
+			await CliData.EnsureAccountsAsync();
+			var account = App.AccountManager.GetAccountById(accountId);
+			if (account == null) return PipeResponse.Failure($"アカウントが見つかりません (ID={accountId})。");
+
+			var dryRun = Flag(args, "dry-run");
+			try
+			{
+				var (eml, copy) = await App.SendEmlAndSaveSentAsync(account, path, dryRun);
+				return PipeResponse.Success(new
+				{
+					sent = !dryRun,
+					dryRun,
+					accountId,
+					to = eml.To,
+					cc = eml.Cc,
+					bcc = eml.Bcc,
+					subject = eml.Subject,
+					attachments = copy.Attachments.Select(a => a.FileName).ToList(),
+				});
+			}
+			catch (Exception ex) { return PipeResponse.Failure($"送信に失敗しました: {ex.Message}"); }
 		}
 
 		private static string? Validate(int? accountId, SendMessageDTO msg)

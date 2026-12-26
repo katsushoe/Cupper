@@ -222,6 +222,13 @@ namespace Cupper.App
 		/// 定期ポーリングの受信タスク（CupperTask）は起動せず、その場で1回だけ実行する。
 		/// </summary>
 		public async Task<int> ReceiveOnceAsync(long accountId, CancellationToken cancellationToken = default)
+			=> (await ReceiveOnceWithOutcomeAsync(accountId, cancellationToken)).SavedCount;
+
+		/// <summary>
+		/// <see cref="ReceiveOnceAsync"/> と同じ受信を行い、成否と理由を含む結末を返す。
+		/// 接続や認証の失敗は例外にならないため、件数だけでは「新着なし」と区別できない場合に使う。
+		/// </summary>
+		public async Task<MailReceiveOutcomeEventArg> ReceiveOnceWithOutcomeAsync(long accountId, CancellationToken cancellationToken = default)
 		{
 			AccountDTO? account;
 			await _lock.WaitAsync(cancellationToken);
@@ -234,7 +241,10 @@ namespace Cupper.App
 			var reader = _dbReaderPool.Acquire(DbKey);
 			// 単発実行用の一時タスク。Start はしないが、内部リソース（CTS 等）解放のため破棄する。
 			await using var mr = new MailReader(account, _pop3, _imap, _dbMail, _dbAttachment, _db_options, _dbField, _dbSyncLog, _dbWriter, reader);
-			return await mr.ReceiveOnceAsync(cancellationToken);
+			MailReceiveOutcomeEventArg? outcome = null;
+			mr.ReceiveOutcome += (_, e) => outcome = e; // 1サイクルに必ず1回通知される
+			await mr.ReceiveOnceAsync(cancellationToken);
+			return outcome ?? throw new InvalidOperationException($"受信の結果を確認できませんでした (ID={accountId})。");
 		}
 
 		/// <summary>保持中の全アカウントを1サイクルずつ受信し、合計保存件数を返す。</summary>
