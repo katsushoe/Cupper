@@ -63,16 +63,21 @@ AI が自己検証する際の正コマンドと、`cupper` CLI / 運用コマ�
 左ダブルクリックは Storm の status 応答を確認してからスタートメニューの CupperAgent を開く。既存の Storm に接続した Agent は終了時にその Storm を停止しない。Agent から直接起動した場合の終了処理、起動画面の表示時間、定期受信は別配布の Agent と Storm の版に依存する。
 「サインイン時にトレイと CupperStorm を起動」は任意。ユーザーの Run キーに登録し、更新時は維持、アンインストール時に削除する。
 データコマンドには Storm 側で Cupper.App.CliData.App に既存ファサードを設定し、DataHandler に CliData.HandleAsync を登録する必要がある。未対応の版は未知のコマンドを返す。
-## account（アカウント管理） ⬜
+## account（アカウント管理）
 | コマンド | 役割 |
 | :--- | :--- |
 | `cupper account list [--format ...]` | アカウント一覧 |
-| `cupper account show <id>` | 詳細表示（パスワードはマスク） |
-| `cupper account add --name <n> --email <a> --recv pop3\|imap --recv-host <h> --recv-port <p> --user <u> --password <pw> [--recv-ssl] --smtp-host <h> --smtp-port <p> [--smtp-ssl] [--smtp-user <u> --smtp-password <pw>]` | アカウント追加（受信トレイ/送信済み/ごみ箱を自動生成） |
-| `cupper account edit <id> [--任意項目...]` | 設定変更 |
-| `cupper account remove <id> [-y]` | 削除 |
-| `cupper account test <id>` | 受信/送信サーバへの接続・認証テスト |
-| `cupper account options <id> [--set key=value ...]` | 保存期限/表示/列設定等の取得・変更 |
+| `cupper account show <id>` | 詳細表示（パスワードは表示しない） |
+| `cupper account add --name <n> --email <a> --recv pop3\|imap --recv-host <h> --smtp-host <h> --password [<pw>] [--recv-port <p>] [--recv-ssl [方式]] [--smtp-port <p>] [--smtp-ssl [方式]]` | アカウント追加（受信トレイ/送信済み/ごみ箱を自動生成） |
+| `cupper account edit <id> [--任意項目...]` | 指定した項目だけを変更（受信方式 `--recv` は変更不可） |
+| `cupper account remove <id> -y` | 削除（受信済みメールは残る） |
+| `cupper account test <id>` | 受信/送信サーバへの接続・認証テスト（メールの取得・送信はしない） |
+| `cupper account options <id> [--set key=value ...]` | 保存期限/表示/列設定等の取得・変更（未実装） |
+
+- `--password` は値を省略すると、画面に表示せずに入力を求める（リダイレクト時は標準入力の1行を読む）。値を直接書くとコマンド履歴に残る。
+- SSL の方式は `ssl`（値を省略した場合）/ `starttls` / `auto` / `none`。追加時の既定は受信が `ssl`（IMAP 993・POP3 995）、送信が `starttls`（587）。方式だけを変えると、ポートもその方式の標準になる。
+- ログイン名には受信・送信ともメールアドレスとパスワードを使う。`--user` / `--smtp-user` はメールアドレスと同じ値だけを受け付け、送信専用のパスワードには対応しない。
+- 追加したアカウントは次の定期受信から受信する。起動中の CupperAgent の画面には、アカウントを読み直すまで反映されない。
 
 ## receive（受信 POP3/IMAP）
 | コマンド | 役割 |
@@ -205,7 +210,7 @@ AI が自己検証する際の正コマンドと、`cupper` CLI / 運用コマ�
 ## 使用例
 ```powershell
 # アカウント追加→接続テスト→受信→一覧→検索（JSON出力で自動化）
-cupper account add --name "営業" --email sales@example.com --recv imap --recv-host imap.example.com --recv-port 993 --recv-ssl --user sales --password '****' --smtp-host smtp.example.com --smtp-port 465 --smtp-ssl
+cupper account add --name "営業" --email sales@example.com --recv imap --recv-host imap.example.com --smtp-host smtp.example.com --smtp-ssl --password
 cupper account test 1
 cupper receive --account 1
 cupper mail list --account 1 --unread --format json

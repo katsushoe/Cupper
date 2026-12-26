@@ -36,6 +36,28 @@ namespace Cupper.Mail.Services
 
 			using var client = new MailKit.Net.Smtp.SmtpClient();
 
+			await ConnectAndAuthenticateAsync(client, baseacc, smtpacc, onStage, cancellationToken).ConfigureAwait(false);
+
+			onStage?.Invoke(SmtpSendStage.Sending);
+			await client.SendAsync(mime, cancellationToken).ConfigureAwait(false);
+			await client.DisconnectAsync(true, cancellationToken).ConfigureAwait(false);
+
+			// MessageId は MimeKit が生成した実 Message-ID（<> 無し）。送信控えの message_id 保存と
+			// スレッド連鎖（相手からの返信 In-Reply-To との突き合わせ）に使う。
+			return new SmtpSendResult(originHash, mime.MessageId ?? string.Empty);
+		}
+
+		/// <inheritdoc/>
+		public async Task TestConnectionAsync(BaseAccountDTO baseacc, SmtpAccountDTO smtpacc, CancellationToken cancellationToken = default)
+		{
+			using var client = new MailKit.Net.Smtp.SmtpClient();
+			await ConnectAndAuthenticateAsync(client, baseacc, smtpacc, null, cancellationToken).ConfigureAwait(false);
+			await client.DisconnectAsync(true, cancellationToken).ConfigureAwait(false);
+		}
+
+		private static async Task ConnectAndAuthenticateAsync(MailKit.Net.Smtp.SmtpClient client, BaseAccountDTO baseacc, SmtpAccountDTO smtpacc,
+			Action<SmtpSendStage>? onStage, CancellationToken cancellationToken)
+		{
 			onStage?.Invoke(SmtpSendStage.Connecting);
 			await client.ConnectAsync(smtpacc.SmtpHost, smtpacc.SmtpPort, ToSecureSocketOptions(smtpacc.SmtpSsl), cancellationToken).ConfigureAwait(false);
 
@@ -45,14 +67,6 @@ namespace Cupper.Mail.Services
 				onStage?.Invoke(SmtpSendStage.Authenticating);
 				await client.AuthenticateAsync(baseacc.MailAddress, baseacc.Password, cancellationToken).ConfigureAwait(false);
 			}
-
-			onStage?.Invoke(SmtpSendStage.Sending);
-			await client.SendAsync(mime, cancellationToken).ConfigureAwait(false);
-			await client.DisconnectAsync(true, cancellationToken).ConfigureAwait(false);
-
-			// MessageId は MimeKit が生成した実 Message-ID（<> 無し）。送信控えの message_id 保存と
-			// スレッド連鎖（相手からの返信 In-Reply-To との突き合わせ）に使う。
-			return new SmtpSendResult(originHash, mime.MessageId ?? string.Empty);
 		}
 
 		// internal: スレッドヘッダ等の組み立てをユニットテストで検証するため（送信はしない）。

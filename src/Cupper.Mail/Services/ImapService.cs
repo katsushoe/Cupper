@@ -83,6 +83,14 @@ namespace Cupper.Mail.Services
 		public Task<int> PrefetchMailBodiesAsync(long accountId, BaseAccountDTO baseacc, ImapAccountDTO imapacc, IReadOnlyList<(long Id, string Uid)> targets, Func<long, EmailDTO, Task> onFetched, CancellationToken cancellationToken = default)
 			=> GetProcessor(accountId, baseacc, imapacc).PrefetchBodiesAsync(targets, onFetched, cancellationToken);
 
+		/// <inheritdoc/>
+		public async Task TestConnectionAsync(long accountId, BaseAccountDTO baseacc, ImapAccountDTO imapacc, CancellationToken cancellationToken = default)
+		{
+			using var client = new MailKit.Net.Imap.ImapClient();
+			await ImapConnection.ConnectAndAuthenticateAsync(client, baseacc, imapacc, accountId, cancellationToken).ConfigureAwait(false);
+			await client.DisconnectAsync(true, cancellationToken).ConfigureAwait(false);
+		}
+
 		/// <summary>
 		/// 保存オプションに基づき、期限切れメールを INBOX からサーバ削除する（低優先・逐次）。
 		/// 削除前に saveFullBeforeDelete で本文・添付をローカル保存させる。戻り値は削除件数。

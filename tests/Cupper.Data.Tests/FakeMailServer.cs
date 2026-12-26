@@ -28,7 +28,7 @@ namespace Cupper.Data.Tests
 		/// <summary>（命令, 接続番号）→ 切断するか。</summary>
 		public Func<string, int, bool> Cut { get; set; } = (_, _) => false;
 
-		/// <summary>この接続番号以降はパスワードを拒否する（POP3）。</summary>
+		/// <summary>この接続番号以降はパスワードを拒否する（POP3/SMTP）。</summary>
 		public int RejectLoginFrom { get; set; } = int.MaxValue;
 
 		public int Port => ((IPEndPoint)_listener.LocalEndpoint).Port;
@@ -110,6 +110,29 @@ namespace Cupper.Data.Tests
 						foreach (var k in marked) Mails.Remove(k);
 						await writer.WriteLineAsync("+OK bye"); return;
 					default: await writer.WriteLineAsync("+OK"); break;
+				}
+			}
+		}
+	}
+
+	/// <summary>認証までに応答する送信サーバー（メール本体は受け付けない）。</summary>
+	internal sealed class FakeSmtpServer : FakeMailServer
+	{
+		public FakeSmtpServer() : base(0) { }
+
+		protected override async Task SessionAsync(StreamReader reader, StreamWriter writer, Func<string, bool> received)
+		{
+			await writer.WriteLineAsync("220 ready");
+			string? line;
+			while ((line = await reader.ReadLineAsync()) != null)
+			{
+				if (received(line)) return;
+				switch (line.Split(' ')[0])
+				{
+					case "EHLO": await writer.WriteAsync("250-localhost\r\n250 AUTH PLAIN\r\n"); break;
+					case "AUTH": await writer.WriteLineAsync(Connections >= RejectLoginFrom ? "535 rejected" : "235 ok"); break;
+					case "QUIT": await writer.WriteLineAsync("221 bye"); return;
+					default: await writer.WriteLineAsync("502 not supported"); break;
 				}
 			}
 		}

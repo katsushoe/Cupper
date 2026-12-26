@@ -324,6 +324,9 @@ namespace CupperCommand
 				a["text"] = ReadStdinUntilDotDot();
 			if (req.Cmd == "send" && AsStr(a, "body") == "-")
 				a["body"] = Console.In.ReadToEnd();
+			// 値なしの --password（または -）は、コマンド履歴に残さないよう標準入力から受け取る
+			if (req.Cmd is "account.add" or "account.edit" && AsStr(a, "password") is "true" or "-")
+				a["password"] = ReadPassword();
 
 			// ファイルパス → 絶対パス
 			AbsolutizePath(a, "file");
@@ -345,6 +348,30 @@ namespace CupperCommand
 			var s = AsStr(a, key);
 			if (!string.IsNullOrEmpty(s) && s != "true" && s != "-")
 				a[key] = Path.GetFullPath(s);
+		}
+
+		/// <summary>パスワードを受け取る。キーボードからは表示せずに、リダイレクト時は標準入力の1行を読む。</summary>
+		private static string ReadPassword()
+		{
+			if (Console.IsInputRedirected) return Console.In.ReadLine() ?? string.Empty;
+
+			Console.Error.Write("パスワード（表示されません）: ");
+			var sb = new System.Text.StringBuilder();
+			while (true)
+			{
+				var key = Console.ReadKey(intercept: true);
+				if (key.Key == ConsoleKey.Enter) break;
+				if (key.Key == ConsoleKey.Backspace)
+				{
+					if (sb.Length > 0) sb.Length--;
+				}
+				else if (!char.IsControl(key.KeyChar))
+				{
+					sb.Append(key.KeyChar);
+				}
+			}
+			Console.Error.WriteLine();
+			return sb.ToString();
 		}
 
 		private static string ReadStdinUntilDotDot()
@@ -621,6 +648,14 @@ namespace CupperCommand
 			Console.WriteLine("  attr list | attr get <mailId>");
 			Console.WriteLine("  search \"<語>\" [--account <id>] [--limit n]");
 			Console.WriteLine("  sync-log list [--limit n]");
+			Console.WriteLine();
+			Console.WriteLine("アカウント管理（要バックエンド起動）:");
+			Console.WriteLine("  account add --name <名前> --email <アドレス> --recv pop3|imap --recv-host <h> --smtp-host <h> --password");
+			Console.WriteLine("              [--recv-port n] [--recv-ssl [方式]] [--smtp-port n] [--smtp-ssl [方式]]");
+			Console.WriteLine("  account edit <id> [変更する項目だけ指定]   （受信方式 --recv は変更不可）");
+			Console.WriteLine("  account test <id>                      受信・送信サーバーへの接続と認証を確かめる");
+			Console.WriteLine("  account remove <id> -y                 アカウントを削除する（受信済みメールは残る）");
+			Console.WriteLine("  方式は ssl（値を省略した場合）/ starttls / auto / none。--password は値を省略すると入力を求める");
 			Console.WriteLine();
 			Console.WriteLine("DB メンテナンス:");
 			Console.WriteLine("  db migrate                    スキーマ初期化/マイグレーション（バックエンド不要・冪等）");

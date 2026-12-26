@@ -267,6 +267,18 @@ namespace Cupper.App
 		/// <summary>定期受信タスクを停止する。</summary>
 		public Task StopBackgroundReceiveAsync() => _accountManager.StopReceiving();
 
+		/// <summary>
+		/// 受信サーバー（POP3/IMAP）へ接続して認証できるか確かめる（失敗時は例外）。メールは取得も削除もしない。
+		/// </summary>
+		public Task TestReceiveConnectionAsync(AccountDTO account, CancellationToken cancellationToken = default)
+			=> account.BaseAccount.AccountType == EnumAccountType.IMAP
+				? _imap.TestConnectionAsync(account.ID, account.BaseAccount, account.ImapAccount, cancellationToken)
+				: _pop3.TestConnectionAsync(account.ID, account.BaseAccount, account.Pop3Account, cancellationToken);
+
+		/// <summary>送信サーバー（SMTP）へ接続して認証できるか確かめる（失敗時は例外）。メールは送信しない。</summary>
+		public Task TestSendConnectionAsync(AccountDTO account, CancellationToken cancellationToken = default)
+			=> _smtp.TestConnectionAsync(account.BaseAccount, account.SmtpAccount, cancellationToken);
+
 		/// <summary>バックグラウンド受信タスクが起動中か。</summary>
 		public bool IsReceiving => _accountManager.IsReceiving;
 
