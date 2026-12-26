@@ -175,14 +175,14 @@ AI が自己検証する際の正コマンドと、`cupper` CLI / 運用コマ�
 ## folder（フォルダ階層の参照） ⬜
 | コマンド | 役割 |
 | :--- | :--- |
-| `cupper folder list [--account <id>] [--tree]` | フォルダ階層一覧（システムフォルダ＋ビューフォルダ） |
+| `cupper folder list --account <id> [--tree]` | フォルダ階層一覧（システムフォルダ＋ビューフォルダ） |
 
 > ℹ️ `folder add/rename/remove`（ユーザフォルダの書き込み）は**仕様から廃止**（2026-07-26）。ユーザーが作るフォルダはすべてビューフォルダであり、作成・編集・削除は `view create / edit / remove` で行う（下記）。システムフォルダ（受信トレイ等）も実体はフラグを条件とするフィルタで、追加・削除の対象ではない。
 
 ## view（ビューフォルダ＝保存検索） ⬜
 | コマンド | 役割 |
 | :--- | :--- |
-| `cupper view list [--account <id>]` | ビューフォルダ一覧 |
+| `cupper view list --account <id>` | ビューフォルダ一覧 |
 | `cupper view create --account <id> --name <n> [--parent <id>] --rule <expr\|@file.json>` | 作成（条件はDSL文字列 or JSONファイル。下記「条件式」参照） |
 | `cupper view show <id>` | 条件表示（祖先ビューからの継承条件も含む） |
 | `cupper view edit <id> --rule <expr\|@file.json>` | 条件編集 |
