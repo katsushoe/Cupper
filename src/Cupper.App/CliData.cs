@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
+using Cupper.Core;
 using Cupper.Core.Ipc;
 using Cupper.Mail.Constants;
 using Cupper.Mail.Models;
@@ -63,6 +64,7 @@ namespace Cupper.App
 
 				// DB メンテナンス（DB 単独所有者が実行）
 				case "db.vacuum":     return await DbVacuumAsync();
+				case "db.backup":     return await DbBackupAsync(args);
 				case "db.stats":      return await DbStatsAsync();
 
 				// 評判スキャン（実体は注入されたスキャナ。OSS 単体は Null 実装＝案内応答）
@@ -233,6 +235,7 @@ namespace Cupper.App
 		//   Cmd="db.vacuum" 引数なし → 応答 Data={ path, beforeBytes, afterBytes, reclaimedBytes, elapsedMs }
 		//   Cmd="db.stats"  引数なし → 応答 Data={ path, fileBytes, pageCount, pageSize, freelistCount,
 		//                                          freelistBytes, compressedHtml, compressedText }
+		//   Cmd="db.backup" out=<絶対パス> → 応答 Data={ path, bytes, elapsedMs }
 		//   失敗時は PipeResponse.Failure（DB ロック等）。DB 単独所有者（このバックエンド）が自接続で実行する。
 
 		/// <summary>
@@ -271,6 +274,30 @@ namespace Cupper.App
 				reclaimedBytes = before - after,
 				elapsedMs = sw.ElapsedMilliseconds,
 			});
+		}
+
+		/// <summary>稼働したまま、メールDB を1ファイルへ書き出す。既存のファイルは上書きしない。</summary>
+		private static async Task<PipeResponse> DbBackupAsync(Dictionary<string, object>? args)
+		{
+			var error = CliAccount.CheckOptions(args, new[] { "out" }, maxPositional: 0);
+			if (error != null) return PipeResponse.Failure(error);
+			var path = S(args, "out");
+			if (string.IsNullOrWhiteSpace(path))
+				return PipeResponse.Failure("書き出し先のファイルを --out で指定してください（例: cupper db backup --out D:\\backup\\mail.db）。");
+			if (!Path.IsPathFullyQualified(path))
+				return PipeResponse.Failure($"書き出し先は絶対パスで指定してください: {path}");
+
+			var sw = System.Diagnostics.Stopwatch.StartNew();
+			try
+			{
+				var bytes = await Task.Run(() => MailDbBackup.Create(path));
+				return PipeResponse.Success(new { path, bytes, elapsedMs = sw.ElapsedMilliseconds });
+			}
+			catch (Exception ex)
+			{
+				CpLog.Err($"メールDB のバックアップに失敗しました: {ex.Message}", ex);
+				return PipeResponse.Failure($"バックアップに失敗しました。{ex.Message}");
+			}
 		}
 
 		/// <summary>DB のサイズ・空きページ・本文圧縮済み件数を返す（回収要否の判断用）。</summary>

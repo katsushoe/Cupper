@@ -223,7 +223,8 @@ AI が自己検証する際の正コマンドと、`cupper` CLI / 運用コマ�
 | コマンド | 役割 |
 | :--- | :--- |
 | `cupper db migrate` ✅ | スキーマ初期化/マイグレーション（**バックエンド不要**・冪等。応答 `{ path, created, elapsedMs }`） |
-| `cupper db backup --out <file>` / `cupper db restore <file>` | バックアップ/復元 |
+| `cupper db backup --out <file>` ✅ | メールDB を1ファイルに書き出す（要バックエンド起動。受信中も実行できる）。応答 `{ path, bytes, elapsedMs }`。既存のファイルは上書きしない |
+| `cupper db restore <file> -y` ✅ | メールDB をバックアップの内容に置き換える（**バックエンドの停止が必要**）。応答 `{ path, restoredFrom, previousDb, elapsedMs }`。`-y` がなければ対象を表示して中止する |
 | `cupper db vacuum` ✅ | DB を最適化して実ディスクを回収（本文圧縮後の縮小。要バックエンド起動） |
 | `cupper db stats` ✅ | DB サイズ/空きページ/本文圧縮済み件数（回収要否の判断用。要バックエンド起動） |
 | `cupper key status` | キーストア状態（DPAPI 保護状況） |
@@ -234,6 +235,13 @@ AI が自己検証する際の正コマンドと、`cupper` CLI / 運用コマ�
 | `cupper reputation update` ✅ | 評判DB（`reputation.db`）の更新DL（Pro スキャナ経由。OSS 単体は案内応答） |
 | `cupper reputation check <domain\|url>` ✅ | ドメイン/URL の評判照会（OSS 単体は Unknown） |
 | `cupper log tail [--type pop3\|imap\|smtp] [--lines <n>]` | プロトコル診断ログの追尾 |
+
+`db backup` / `db restore` の注意:
+
+- バックアップには、メールの本文と添付、アカウントの設定（パスワードは暗号化済み）が入る。保管場所のアクセス権に注意する。
+- 暗号鍵（`key.dat`）は含まない。別の PC で復元する場合は、`key export` で書き出した鍵も取り込む。鍵が違うと、保存済みのパスワードを読めない。
+- `restore` は、CupperAgent を終了し、`cupper stop` で CupperStorm を停止してから実行する。使用中なら何も変更せずに中止する。
+- `restore` はバックアップの複製を検査してから差し替える。元のDB は `cupper_mail.db.before-restore-<日時>` として残り、自動では削除しない。
 
 - `db migrate` は `key` 群と同じくローカル完結で、CupperStorm を起動せずに実行できる。対象 DB は `CUPPER_MAILDB` があればそのパス、無ければ `$ROOT\DB\cupper_mail.db`。
 - ただし**その DB を使用中のプロセスがあるときは実行しない**（終了コード `7`）。メールDB 単位の排他名（CupperStorm が起動時に取るものと同じ）を取得できた場合だけ走る。多重ライタは DB をサイレントに破壊するため。

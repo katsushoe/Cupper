@@ -81,8 +81,11 @@ namespace CupperCommand
 				}
 			}
 
+			// DB ファイルを直接扱う動作（バックエンドの停止中にだけ実行できる）
+			var localDb = cmd == "db" && args.Length >= 2 ? args[1].Trim().ToLowerInvariant() : string.Empty;
+
 			// 暗号鍵の状態表示・PC 間移行（バックエンド不要・ローカルの鍵ストアを直接操作）。
-			if (cmd == "key" || (cmd == "db" && args.Length >= 2 && args[1].Equals("migrate", StringComparison.OrdinalIgnoreCase)))
+			if (cmd == "key" || localDb is "migrate" or "restore")
 			{
 				var storm = StormInstallation.Resolve();
 				if (storm != null)
@@ -92,11 +95,11 @@ namespace CupperCommand
 			}
 			if (cmd == "key") return KeyCommand(args);
 
-			// スキーマ初期化/マイグレーション（バックエンド不要・ローカルの DB を直接開く）。
-			// db 群の他の動作（vacuum/stats）は DB 単独所有者であるバックエンドへ委譲するため、
-			// migrate だけをここで横取りする。
-			if (cmd == "db" && args.Length >= 2 && args[1].Trim().ToLowerInvariant() == "migrate")
-				return DbMigrateCommand();
+			// スキーマ初期化/マイグレーションと、バックアップからの復元（バックエンド不要・ローカルの DB を直接開く）。
+			// db 群の他の動作（vacuum/stats/backup）は DB 単独所有者であるバックエンドへ委譲するため、
+			// この2つだけをここで横取りする。
+			if (localDb == "migrate") return DbMigrateCommand();
+			if (localDb == "restore") return DbRestoreCommand.Run(args);
 
 			// データコマンドは CupperStorm（単一バックエンド＝DB所有・単一ライタ）へ取り次ぐ。
 			// CupperStorm が起動していなければエラー。
@@ -681,6 +684,9 @@ namespace CupperCommand
 			Console.WriteLine();
 			Console.WriteLine("DB メンテナンス:");
 			Console.WriteLine("  db migrate                    スキーマ初期化/マイグレーション（バックエンド不要・冪等）");
+			Console.WriteLine("  db backup --out <ファイル>    メールDB を1ファイルに書き出す（要バックエンド起動・受信中も可）");
+			Console.WriteLine("  db restore <ファイル> -y      バックアップの内容に戻す（CupperAgent の終了と CupperStorm の停止が必要）");
+			Console.WriteLine("                                現在の DB は同じフォルダに別名で残す。暗号鍵は含まない（key export を使う）");
 			Console.WriteLine("  db vacuum                     DB を最適化して実ディスクを回収（要バックエンド起動）");
 			Console.WriteLine("  db stats                      DB サイズ/空きページ/本文圧縮済み件数を表示（要バックエンド起動）");
 			Console.WriteLine();
