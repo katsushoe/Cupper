@@ -59,8 +59,11 @@ namespace Cupper.Mail.Services
 		/// <summary>迷惑メール判定結果を設定する（0=未判定/1=正常（判定済み）/2=スパム）。</summary>
 		Task<bool> SetSpamStatusAsync(OpenedConnection conn, long id, int status, CancellationToken cancellationToken = default);
 
-		/// <summary>迷惑メール判定が未実施（spam_status=0）の受信メールを ID 順に返す（判定バッチ用）。</summary>
-		Task<List<EmailDTO>> GetSpamCheckPendingAsync(OpenedConnection conn, int limit, CancellationToken cancellationToken = default);
+		/// <summary>
+		/// 迷惑メール判定が未実施（spam_status=0）の受信メールを ID 順に返す（判定バッチ用）。
+		/// <paramref name="bodyFetchedOnly"/> が true なら、件数の上限をかける前に本文を取得済みのメールだけに絞る。
+		/// </summary>
+		Task<List<EmailDTO>> GetSpamCheckPendingAsync(OpenedConnection conn, int limit, CancellationToken cancellationToken = default, bool bodyFetchedOnly = false);
 		Task<bool> SetDeletedAsync(OpenedConnection conn, long id, bool deleted, CancellationToken cancellationToken = default);
 		Task<HashSet<string>> GetExistingUidsAsync(OpenedConnection conn, long accountId, CancellationToken cancellationToken = default);
 

@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Threading.Tasks;
 using Cupper.Core;
 using Cupper.Mail.Constants;
@@ -38,14 +40,15 @@ namespace Cupper.Data.Tests
 			new OpenedConnection(new SqliteConnection(MailDbConnection.ConnectionString));
 
 		private static long InsertMail(OpenedConnection conn, string mid, int spamStatus,
-			long receivedTick = 0, long sentTick = 0, bool withAttachment = false)
+			long receivedTick = 0, long sentTick = 0, bool withAttachment = false, bool bodyFetched = false)
 		{
 			using var cmd = conn.CreateCommand();
-			cmd.CommandText = @"INSERT INTO ""mails"" (""account_type"",""account_id"",""headers"",""mail_from"",""mail_to"",""mail_cc"",""subject"",""text_body"",""html_body"",""sent_date_tick"",""received_date_tick"",""message_id"",""search_text"",""spam_status"")
-VALUES ('IMAP',1,'','a@example.com','b@example.com','','s','t','h',@sent,@recv,@mid,'',@spam);
+			cmd.CommandText = @"INSERT INTO ""mails"" (""account_type"",""account_id"",""headers"",""mail_from"",""mail_to"",""mail_cc"",""subject"",""text_body"",""html_body"",""sent_date_tick"",""received_date_tick"",""message_id"",""search_text"",""spam_status"",""body_fetched"")
+VALUES ('IMAP',1,'','a@example.com','b@example.com','','s','t','h',@sent,@recv,@mid,'',@spam,@fetched);
 SELECT last_insert_rowid();";
 			void P(string n, object v) { var p = cmd.CreateParameter(); p.ParameterName = n; p.Value = v; cmd.Parameters.Add(p); }
 			P("@sent", sentTick); P("@recv", receivedTick); P("@mid", mid); P("@spam", spamStatus);
+			P("@fetched", bodyFetched ? 1 : 0);
 			var id = Convert.ToInt64(cmd.ExecuteScalar());
 
 			if (withAttachment)
@@ -122,6 +125,25 @@ VALUES (@mail_id,'YQ==','text/plain','a.txt',1,'',0);";
 			(await svc.SetSpamStatusAsync(conn, pendingId, 2)).Should().BeTrue();
 			(await svc.GetSpamCheckPendingAsync(conn, 10)).Should().BeEmpty();
 			Scalar(conn, @"SELECT ""spam_status"" FROM ""mails"" WHERE ""ID""=" + pendingId).Should().Be(2);
+		}
+
+		[Fact]
+		public async Task GetSpamCheckPending_BodyFetchedOnly_FiltersBeforeLimit()
+		{
+			var svc = new DbMailService(new ConnectionProvider(MailDbConnection.ConnectionString));
+			using var conn = Open();
+			// 本文のない古いメールが、上限（2件）を超えてたまっている状態
+			var oldIds = new List<long>();
+			for (int i = 0; i < 3; i++) oldIds.Add(InsertMail(conn, $"header-only-{i}", spamStatus: 0));
+			var fetchedId = InsertMail(conn, "fetched", spamStatus: 0, bodyFetched: true);
+			InsertMail(conn, "fetched-checked", spamStatus: 1, bodyFetched: true);
+
+			var pending = await svc.GetSpamCheckPendingAsync(conn, 2, bodyFetchedOnly: true);
+			pending.Should().ContainSingle("本文のないメールは上限の件数に数えない").Which.ID.Should().Be(fetchedId);
+
+			// 指定しない場合は従来どおり、本文の有無に関係なく ID 順で上限まで返す
+			(await svc.GetSpamCheckPendingAsync(conn, 2)).Select(m => m.ID).Should().Equal(oldIds.Take(2));
+			(await svc.GetSpamCheckPendingAsync(conn, 10)).Select(m => m.ID).Should().Equal(oldIds.Append(fetchedId));
 		}
 
 		// ───────── 期限切れ一括削除 ─────────

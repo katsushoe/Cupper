@@ -297,10 +297,15 @@ namespace Cupper.App
 		public Task<bool> SetMailSpamStatusAsync(long mailId, int status)
 			=> _dbWriter.Enqueue(new SetSpamStatusCommand(mailId, status, _dbMail));
 
-		/// <summary>迷惑メール判定が未実施（spam_status=0）の受信メールを取得する（判定バッチ用・読み取り）。</summary>
+		/// <summary>
+		/// 迷惑メール判定が未実施（spam_status=0）の受信メールを取得する（判定バッチ用・読み取り）。
+		/// <paramref name="bodyFetchedOnly"/> が true なら、本文を取得済みのメールだけを対象に
+		/// <paramref name="limit"/> 件まで返す（本文のないメールは件数に数えない）。
+		/// </summary>
 		public Task<List<EmailDTO>> GetSpamCheckPendingMailsAsync(
-			OpenedConnection conn, int limit = 200, CancellationToken cancellationToken = default)
-			=> _dbMail.GetSpamCheckPendingAsync(conn, limit, cancellationToken);
+			OpenedConnection conn, int limit = 200, CancellationToken cancellationToken = default,
+			bool bodyFetchedOnly = false)
+			=> _dbMail.GetSpamCheckPendingAsync(conn, limit, cancellationToken, bodyFetchedOnly);
 
 		/// <summary>
 		/// 期限切れの迷惑メールを添付ごと一括物理削除する（迷惑メールの自動削除・writer 経由）。
@@ -813,8 +818,10 @@ namespace Cupper.App
 
 		/// <summary>
 		/// 一覧の表示範囲（先頭 limit 件）のうち本文未取得のメールを、
-		/// 1本の POP3 接続でまとめてバックグラウンド先読みし、保存は writer へ投げっぱなしで行う。
-		/// cancellationToken でフォルダ切替時などに中断できる。
+		/// 1本の接続でまとめてバックグラウンド先読みし、writer 経由で保存する。
+		/// 取得できた本文の保存がすべて終わってから完了する（完了直後に DB を読めば本文がある）。
+		/// cancellationToken でフォルダ切替時などに中断できるが、その場合も取得済みの本文は保存し終える。
+		/// 保存に失敗したメールは body_fetched=0 のまま残り、例外にはしない（失敗は writer がログする）。
 		/// </summary>
 		public async Task PrefetchListBodiesAsync(
 			EnumAccountType accountType,
@@ -832,23 +839,33 @@ namespace Cupper.App
 			var account = _accountManager.GetAccountById((int)accountId);
 			if (account == null) return;
 
-			// 取得できた本文・添付を writer へ投げっぱなしで保存（先読みはスループット優先）。
+			// 保存は1件ごとには待たず（次の取得を止めない）、最後にまとめて待つ。
+			var saves = new List<Task>();
 			Func<long, EmailDTO, Task> onFetched = (id, full) =>
 			{
-				_dbWriter.Post(new SaveBodyUnitCommand(
-					"SavePrefetchBody", id, full.TextBody, full.HtmlBody, full.OriginHash, full.Attachments, _dbMail, _dbAttachment));
+				saves.Add(_dbWriter.Enqueue(new SaveBodyUnitCommand(
+					"SavePrefetchBody", id, full.TextBody, full.HtmlBody, full.OriginHash, full.Attachments, _dbMail, _dbAttachment)));
 				return Task.CompletedTask;
 			};
 
-			if (account.BaseAccount.AccountType == EnumAccountType.IMAP)
+			try
 			{
-				await _imap.PrefetchMailBodiesAsync(
-					accountId, account.BaseAccount, account.ImapAccount, targets, onFetched, cancellationToken);
+				if (account.BaseAccount.AccountType == EnumAccountType.IMAP)
+				{
+					await _imap.PrefetchMailBodiesAsync(
+						accountId, account.BaseAccount, account.ImapAccount, targets, onFetched, cancellationToken);
+				}
+				else
+				{
+					await _pop3.PrefetchMailBodiesAsync(
+						accountId, account.BaseAccount, account.Pop3Account, targets, onFetched, cancellationToken);
+				}
 			}
-			else
+			finally
 			{
-				await _pop3.PrefetchMailBodiesAsync(
-					accountId, account.BaseAccount, account.Pop3Account, targets, onFetched, cancellationToken);
+				// 中断・失敗時も取得済みの保存は待つ。保存の失敗は writer 側でログ済みのため、ここでは投げない。
+				try { await Task.WhenAll(saves); }
+				catch (Exception ex) { CpLog.Debug($"先読みした本文の一部を保存できませんでした(acct={accountId}): {ex.Message}"); }
 			}
 		}
 
