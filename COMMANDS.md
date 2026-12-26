@@ -219,7 +219,7 @@ AI が自己検証する際の正コマンドと、`cupper` CLI / 運用コマ�
 | :--- | :--- |
 | `cupper search "<query>" [--account <id>\|--all] [--limit <n>] [--format ...]` | 全文検索（表記ゆれ正規化・複数語AND・横断）。ヒット箇所を返す |
 
-## db / key / config / reputation（メンテ・基盤） ⬜
+## db / key / config / reputation / log（メンテ・基盤）
 | コマンド | 役割 |
 | :--- | :--- |
 | `cupper db migrate` ✅ | スキーマ初期化/マイグレーション（**バックエンド不要**・冪等。応答 `{ path, created, elapsedMs }`） |
@@ -230,11 +230,26 @@ AI が自己検証する際の正コマンドと、`cupper` CLI / 運用コマ�
 | `cupper key status` | キーストア状態（DPAPI 保護状況） |
 | `cupper key export --out <file>` | 平文鍵の書き出し（別PC移行用＝`ExportPlainKey`） |
 | `cupper key import <file>` | 鍵の取り込み |
-| `cupper config get <key>` / `cupper config set <key> <value>` | バックエンド設定の取得/変更 |
-| `cupper config path` | 設定/DB/ログの実パス表示 |
+| `cupper config get [<key>]` ✅ | CupperStorm の設定を表示する（**バックエンド不要**）。応答 `{ key, value, isDefault }`、項目を省くと全項目の配列 |
+| `cupper config set <key> <value\|--default>` ✅ | 設定を変更する（**バックエンド不要**）。CupperStorm の再起動後に有効。`--default` で既定値に戻す |
+| `cupper config path` ✅ | 設定/DB/ログの実パス表示（**バックエンド不要**）。応答 `{ root, config, configExists, mailDb, logs }` |
 | `cupper reputation update` ✅ | 評判DB（`reputation.db`）の更新DL（Pro スキャナ経由。OSS 単体は案内応答） |
 | `cupper reputation check <domain\|url>` ✅ | ドメイン/URL の評判照会（OSS 単体は Unknown） |
-| `cupper log tail [--type pop3\|imap\|smtp] [--lines <n>]` | プロトコル診断ログの追尾 |
+| `cupper log tail [--type pop3\|imap\|smtp] [--lines <n>] [--follow]` ✅ | CupperStorm のログの末尾を表示する（**バックエンド不要**）。既定は50行、上限は10000行。`--follow` は Ctrl+C まで続きを表示する |
+
+`config` の項目（設定ファイルは `$ROOT\Storm\config\cupperstorm.json`。ファイル内のほかの項目は変更しない）:
+
+| 項目 | 既定値 | 値 |
+| :--- | :--- | :--- |
+| `LogDirectory` | `$ROOT\Storm\logs` | ログのフォルダ |
+| `Server.Ports.AsCommand` | `65498` | 待ち受けポート。`45441,45442` や `49500-49599` のように複数の候補も指定できる |
+| `Server.Ports.AsService` | `65498` | Windows サービスとして起動した場合の待ち受けポート |
+| `Logging.LogLevel.Default` | `Information` | `Trace` / `Debug` / `Information` / `Warning` / `Error` / `Critical` / `None` |
+
+`log tail` の注意:
+
+- `--type` を省くと CupperStorm 全体のログ、指定するとその通信だけのログを表示する。CupperAgent が書くログは対象外。
+- 出力は JSON ではなく、ログの行そのもの。メールアドレスや件名を含むことがあるため、他者へ渡す前に確認する。
 
 `db backup` / `db restore` の注意:
 

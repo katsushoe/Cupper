@@ -84,16 +84,18 @@ namespace CupperCommand
 			// DB ファイルを直接扱う動作（バックエンドの停止中にだけ実行できる）
 			var localDb = cmd == "db" && args.Length >= 2 ? args[1].Trim().ToLowerInvariant() : string.Empty;
 
-			// 暗号鍵の状態表示・PC 間移行（バックエンド不要・ローカルの鍵ストアを直接操作）。
-			if (cmd == "key" || localDb is "migrate" or "restore")
+			// 暗号鍵・設定・ログ・DB ファイルを直接扱うコマンド（バックエンド不要）は、対象の $ROOT を先に決める。
+			if (cmd is "key" or "config" or "log" || localDb is "migrate" or "restore")
 			{
 				var storm = StormInstallation.Resolve();
 				if (storm != null)
 					Cupper.Core.CupperHome.SetRoot(StormInstallation.RootOf(storm));
 				else if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("CUPPER_HOME")))
-					throw new InvalidOperationException("対象の DB と鍵を特定するため CUPPER_HOME を設定してください。");
+					throw new InvalidOperationException("対象の Cupper を特定するため CUPPER_HOME を設定してください。");
 			}
 			if (cmd == "key") return KeyCommand(args);
+			if (cmd == "config") return ConfigCommand.Run(args);
+			if (cmd == "log") return await LogCommand.RunAsync(args);
 
 			// スキーマ初期化/マイグレーションと、バックアップからの復元（バックエンド不要・ローカルの DB を直接開く）。
 			// db 群の他の動作（vacuum/stats/backup）は DB 単独所有者であるバックエンドへ委譲するため、
@@ -689,6 +691,14 @@ namespace CupperCommand
 			Console.WriteLine("                                現在の DB は同じフォルダに別名で残す。暗号鍵は含まない（key export を使う）");
 			Console.WriteLine("  db vacuum                     DB を最適化して実ディスクを回収（要バックエンド起動）");
 			Console.WriteLine("  db stats                      DB サイズ/空きページ/本文圧縮済み件数を表示（要バックエンド起動）");
+			Console.WriteLine();
+			Console.WriteLine("設定とログ（ローカル完結・バックエンド不要）:");
+			Console.WriteLine("  config get [項目]             CupperStorm の設定を表示");
+			Console.WriteLine("  config set <項目> <値>        設定を変更（CupperStorm の再起動後に有効。--default で既定値に戻す）");
+			Console.WriteLine("              項目: LogDirectory / Server.Ports.AsCommand / Server.Ports.AsService / Logging.LogLevel.Default");
+			Console.WriteLine("  config path                   設定・DB・ログの実際の場所を表示");
+			Console.WriteLine("  log tail [--type pop3|imap|smtp] [--lines <n>] [--follow]");
+			Console.WriteLine("              CupperStorm のログの末尾を表示（既定50行）。--follow は Ctrl+C まで続きを表示");
 			Console.WriteLine();
 			Console.WriteLine("評判スキャン（Pro スキャナ必須。OSS 単体は案内/Unknown 応答）:");
 			Console.WriteLine("  reputation update             評判DB（reputation.db）を配布元から更新");
