@@ -67,6 +67,10 @@ namespace Cupper.Mail.Services
 		public Task<int> PrefetchMailBodiesAsync(long accountId, BaseAccountDTO baseacc, Pop3AccountDTO pop3acc, IReadOnlyList<(long Id, string Uid)> targets, Func<long, EmailDTO, Task> onFetched, CancellationToken cancellationToken = default)
 			=> GetProcessor(accountId, baseacc, pop3acc).PrefetchBodiesAsync(targets, onFetched, cancellationToken);
 
+		/// <inheritdoc/>
+		public Task TestConnectionAsync(long accountId, BaseAccountDTO baseacc, Pop3AccountDTO pop3acc, CancellationToken cancellationToken = default)
+			=> GetProcessor(accountId, baseacc, pop3acc).TestConnectionAsync(cancellationToken);
+
 		/// <summary>
 		/// 保存期限切れのメールをサーバから削除する（低優先）。
 		/// 削除前に本文・添付をフル取得して saveFullBeforeDelete で保存させてから DELE する。

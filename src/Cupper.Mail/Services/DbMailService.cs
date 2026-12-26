@@ -1056,13 +1056,16 @@ WHERE ""account_id"" = @account_id AND ""pop3_uid"" <> '';";
 		/// <summary>
 		/// 迷惑メール判定が未実施（spam_status=0）の受信メールを ID 順に返す（判定バッチの取得元）。
 		/// 本文は Map の復号経路を通る（判定側が差出人/件名/本文からドメイン・URL を抽出するため）。
+		/// <paramref name="bodyFetchedOnly"/> が true なら本文を取得済みのメールだけに絞る。件数の上限より
+		/// 先に絞るため、本文のない古いメールがたまっても新しいメールが取り出されなくなることはない。
 		/// </summary>
-		public async Task<List<EmailDTO>> GetSpamCheckPendingAsync(OpenedConnection conn, int limit, CancellationToken cancellationToken = default)
+		public async Task<List<EmailDTO>> GetSpamCheckPendingAsync(OpenedConnection conn, int limit, CancellationToken cancellationToken = default, bool bodyFetchedOnly = false)
 		{
+			string bodyFilter = bodyFetchedOnly ? @" AND m.""body_fetched"" = 1" : string.Empty;
 			string sql = $@"
 SELECT {SearchColumns}
 FROM ""mails"" m
-WHERE m.""spam_status"" = 0 AND m.""is_sent"" = 0 AND m.""is_draft"" = 0
+WHERE m.""spam_status"" = 0 AND m.""is_sent"" = 0 AND m.""is_draft"" = 0{bodyFilter}
 ORDER BY m.""ID""
 LIMIT @limit;";
 

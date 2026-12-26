@@ -27,6 +27,9 @@ namespace Cupper.Mail.Services
 		Task<EmailDTO?> FetchMailBodyAsync(long accountId, BaseAccountDTO baseacc, ImapAccountDTO imapacc, string uid, CancellationToken cancellationToken = default);
 		Task<int> PrefetchMailBodiesAsync(long accountId, BaseAccountDTO baseacc, ImapAccountDTO imapacc, IReadOnlyList<(long Id, string Uid)> targets, Func<long, EmailDTO, Task> onFetched, CancellationToken cancellationToken = default);
 
+		/// <summary>接続と認証だけを行う（失敗時は例外）。受信用とは別の接続を使い、終わったら切断する。</summary>
+		Task TestConnectionAsync(long accountId, BaseAccountDTO baseacc, ImapAccountDTO imapacc, CancellationToken cancellationToken = default);
+
 		/// <summary>
 		/// 保存オプションに基づき、期限切れメールを INBOX からサーバ削除する（\Deleted＋EXPUNGE）。
 		/// 削除前に <paramref name="saveFullBeforeDelete"/> で本文・添付をローカル保存させる（消失防止）。

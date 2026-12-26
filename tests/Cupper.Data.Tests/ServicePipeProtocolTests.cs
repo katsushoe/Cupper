@@ -31,6 +31,7 @@ namespace Cupper.Data.Tests
 	public sealed class ServicePipeProtocolTests : IAsyncLifetime
 	{
 		private string _root = string.Empty;
+		private HeldMailDb _heldDb = null!;
 		private string? _originalSuffix;
 		private string? _originalHome;
 		private DbWriterProcessor _dbWriter = null!;
@@ -43,6 +44,7 @@ namespace Cupper.Data.Tests
 		{
 			_root = Path.Combine(Path.GetTempPath(), "cupper-tests", Guid.NewGuid().ToString("N"));
 			CupperHome.SetRoot(_root);
+			_heldDb = new HeldMailDb();
 			MailDbSchema.Initialize();
 			CryptoUtil.Init(Path.Combine(_root, "key.dat"));
 
@@ -107,7 +109,7 @@ namespace Cupper.Data.Tests
 			Environment.SetEnvironmentVariable(CupperPipe.PipeSuffixEnvVar, _originalSuffix);
 			Environment.SetEnvironmentVariable(CupperHome.RootEnvVar, _originalHome);
 
-			SqliteConnection.ClearAllPools();
+			_heldDb.Dispose();
 			try
 			{
 				// 鍵ファイルには ReadOnly|Hidden が付くため、属性を外してから削除する

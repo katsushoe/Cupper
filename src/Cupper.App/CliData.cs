@@ -38,6 +38,10 @@ namespace Cupper.App
 					return PipeResponse.Success(App.SnapshotTasks().Select(t => new { name = t.Name, state = t.State, pending = t.Pending }).ToList());
 				case "account.list":  return await AccountListAsync();
 				case "account.show":  return await AccountShowAsync(args);
+				case "account.add":    return await CliAccount.AddAsync(args);
+				case "account.edit":   return await CliAccount.EditAsync(args);
+				case "account.remove": return await CliAccount.RemoveAsync(args);
+				case "account.test":   return await CliAccount.TestAsync(args);
 				case "mail.list":     return await MailListAsync(args);
 				case "mail.show":     return await MailShowAsync(args);
 				case "folder.list":   return await FolderListAsync(args);
@@ -94,7 +98,7 @@ namespace Cupper.App
 			await EnsureAccountsAsync();
 			var a = App.AccountManager.GetAccountById(id.Value);
 			if (a == null) return PipeResponse.Failure($"アカウントが見つかりません (ID={id})。");
-			return PipeResponse.Success(AccountRow(a));
+			return PipeResponse.Success(CliAccount.Detail(a));
 		}
 
 		// ───────── mail ─────────
@@ -638,7 +642,7 @@ namespace Cupper.App
 		private static string Join(IReadOnlyList<string>? list)
 			=> list == null ? string.Empty : string.Join(", ", list);
 
-		private static string? S(Dictionary<string, object>? a, params string[] keys)
+		internal static string? S(Dictionary<string, object>? a, params string[] keys)
 		{
 			if (a == null) return null;
 			foreach (var k in keys)
@@ -656,11 +660,11 @@ namespace Cupper.App
 		private static long? L(Dictionary<string, object>? a, params string[] keys)
 			=> long.TryParse(S(a, keys), out var n) ? n : (long?)null;
 
-		private static int? I(Dictionary<string, object>? a, params string[] keys)
+		internal static int? I(Dictionary<string, object>? a, params string[] keys)
 			=> int.TryParse(S(a, keys), out var n) ? n : (int?)null;
 
 		/// <summary>フラグの有無（--key 単独 or --key true/1/yes、`-y` は yes に正規化済み）。</summary>
-		private static bool Flag(Dictionary<string, object>? a, string key)
+		internal static bool Flag(Dictionary<string, object>? a, string key)
 		{
 			var s = S(a, key);
 			return s != null && (s == "true" || s == "1" || string.Equals(s, "yes", StringComparison.OrdinalIgnoreCase));

@@ -11,6 +11,32 @@ using System.Threading.Tasks;
 namespace Cupper.Mail.Services.Commands.Pop3
 {
 	/// <summary>
+	/// 接続と認証だけを行うコマンド。通常優先にして、受信中のセッションには割り込まない
+	/// （高優先だと認証済みの接続を共有し、新しい設定での認証を確かめられないため）。
+	/// </summary>
+	internal sealed class TestConnectionCommand : CommandBase<Pop3Client, bool>
+	{
+		private readonly Pop3Processor _owner;
+		private readonly CancellationToken _callerCt;
+
+		public TestConnectionCommand(Pop3Processor owner, CancellationToken callerCt)
+		{
+			_owner = owner;
+			_callerCt = callerCt;
+		}
+
+		public override string Name => "TestConnection";
+
+		protected override async Task<bool> RunAsync(Pop3Client client, CancellationToken stopToken)
+		{
+			using var linked = CancellationTokenSource.CreateLinkedTokenSource(_callerCt, stopToken);
+			linked.Token.ThrowIfCancellationRequested();
+			await using var session = await _owner.BeginSessionAsync(linked.Token).ConfigureAwait(false);
+			return true;
+		}
+	}
+
+	/// <summary>
 	/// 指定 UID の本文・添付を取得する高優先コマンド（ユーザーのクリック起因）。見つからなければ null。
 	/// </summary>
 	internal sealed class FetchBodyCommand : CommandBase<Pop3Client, EmailDTO?>

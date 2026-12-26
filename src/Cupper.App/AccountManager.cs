@@ -578,9 +578,9 @@ namespace Cupper.App
 
 		/// <summary>
 		/// アカウント本体（と任意でオプション）を、DB writer プロセッサ上の
-		/// 単一トランザクションで原子的に保存する。コミット後に内部保持を更新して通知する。
+		/// 単一トランザクションで原子的に保存する。コミット後に内部保持を更新して通知する。戻り値＝アカウントID（新規は採番した値）。
 		/// </summary>
-		public async Task SaveAccountWithOptionsAsync(AccountDTO dto, AccountOptionsDTO? options, CancellationToken cancellationToken = default)
+		public async Task<long> SaveAccountWithOptionsAsync(AccountDTO dto, AccountOptionsDTO? options, CancellationToken cancellationToken = default)
 		{
 			var newId = await _dbWriter.Enqueue(
 				new SaveAccountUnitCommand(dto, options, _db_pop3_acc, _db_options, _db_folder));
@@ -607,6 +607,7 @@ namespace Cupper.App
 			// 受信中なら新しい設定で受信タスクを起動し直す。停止中の受信サイクルの終了を保存操作に待たせないよう、
 			// 完了は待たない（b0f1006 と同じく、保存ボタンが受信の都合で固まらないようにする）。
 			_ = RestartReceiverAsync(saved);
+			return newId;
 		}
 
 		/// <summary>

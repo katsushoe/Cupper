@@ -90,6 +90,13 @@ namespace Cupper.Mail.Services.Pop3
 		public Task<int> ApplyRetentionAsync(Func<string, bool> shouldDelete, Func<EmailDTO, Task> saveBeforeDelete, CancellationToken ct)
 			=> Enqueue(new ApplyRetentionCommand(this, shouldDelete, saveBeforeDelete, ct));
 
+		/// <summary>
+		/// 接続と認証だけを行う。メールボックスは同時に1接続しか開けないサーバーが多いため、受信と同じキューに積む。
+		/// 受信が長引いても <paramref name="ct"/> で待つのをやめる（キャンセル後に順番が来ても接続しない）。
+		/// </summary>
+		public Task<bool> TestConnectionAsync(CancellationToken ct)
+			=> Enqueue(new TestConnectionCommand(this, ct)).WaitAsync(ct);
+
 		// ===== コマンドが利用する internal ヘルパ =====
 
 		/// <summary>このプロセッサが担当するアカウント ID。</summary>
