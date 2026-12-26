@@ -149,7 +149,7 @@ AI が自己検証する際の正コマンドと、`cupper` CLI / 運用コマ�
 ## mail（一覧・本文・状態） ⬜
 | コマンド | 役割 |
 | :--- | :--- |
-| `cupper mail list [--account <id>] [--folder <id>] [--view <id>] [--unread] [--starred] [--limit <n>] [--offset <n>] [--format ...]` | 一覧（フォルダ/ビュー/状態で絞り込み） |
+| `cupper mail list [--account <id>] [--folder <id>] [--unread] [--starred] [--limit <n>] [--offset <n>] [--format ...]` | 一覧（フォルダ/状態で絞り込み） |
 | `cupper mail show <mail-id> [--body text\|html] [--headers] [--raw]` | 本文表示（`--raw` で生 RFC822） |
 | `cupper mail read <mail-id>` / `unread <mail-id>` | 既読/未読 |
 | `cupper mail star <mail-id>` / `unstar <mail-id>` | スター付与/解除 |
@@ -175,7 +175,7 @@ AI が自己検証する際の正コマンドと、`cupper` CLI / 運用コマ�
 ## folder（フォルダ階層の参照） ⬜
 | コマンド | 役割 |
 | :--- | :--- |
-| `cupper folder list --account <id> [--tree]` | フォルダ階層一覧（システムフォルダ＋ビューフォルダ） |
+| `cupper folder list --account <id>` | フォルダ階層一覧（システムフォルダ＋ビューフォルダ） |
 
 > ℹ️ `folder add/rename/remove`（ユーザフォルダの書き込み）は**仕様から廃止**（2026-07-26）。ユーザーが作るフォルダはすべてビューフォルダであり、作成・編集・削除は `view create / edit / remove` で行う（下記）。システムフォルダ（受信トレイ等）も実体はフラグを条件とするフィルタで、追加・削除の対象ではない。
 
@@ -184,11 +184,10 @@ AI が自己検証する際の正コマンドと、`cupper` CLI / 運用コマ�
 | :--- | :--- |
 | `cupper view list --account <id>` | ビューフォルダ一覧 |
 | `cupper view create --account <id> --name <n> [--parent <id>] --rule <expr\|@file.json>` | 作成（条件はDSL文字列 or JSONファイル。下記「条件式」参照） |
-| `cupper view show <id>` | 条件表示（祖先ビューからの継承条件も含む） |
+| `cupper view show <id> --account <id>` | 条件表示（祖先ビューからの継承条件も含む） |
 | `cupper view edit <id> --rule <expr\|@file.json>` | 条件編集 |
-| `cupper view count <id>` | 該当件数の試算（0件確認用） |
+| `cupper view count <id> --account <id>` | 該当件数の試算（0件確認用） |
 | `cupper view remove <id> [-y]` | 削除 |
-| `cupper mail list --view <id>` | ビューの該当メール一覧（祖先条件を AND 合成） |
 
 ### 条件式（rule DSL）
 - 形式：`field op value` を `AND`/`OR` で連結。例：`--rule 'is_read=false AND from contains "@example.com"'`
@@ -274,7 +273,7 @@ cupper search "見積 田中" --all --format json
 
 # ビューフォルダ（未対応＝未読かつ未返信）を作成し件数確認
 cupper view create --account 1 --name "未対応" --rule 'is_read=false AND replied=false'
-cupper view count 5
+cupper view count 5 --account 1
 
 # 新規メール作成（ステートフル）→ 確認 → 送信
 cupper newmail init --account 1
