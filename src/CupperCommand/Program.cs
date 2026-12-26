@@ -414,7 +414,7 @@ namespace CupperCommand
 		///   cupper search "&lt;語&gt;"                              → Cmd="search"（位置引数 _1）
 		/// 旗（--key value）は Args[key]、位置引数は Args["_1"],["_2"]… に入る（値は文字列）。
 		/// </summary>
-		private static PipeRequest BuildDataRequest(string group, string[] args)
+		internal static PipeRequest BuildDataRequest(string group, string[] args)
 		{
 			if (group == "search")
 				return new PipeRequest { Cmd = "search", Args = ParseArgs(args.Skip(1)) };
@@ -442,9 +442,9 @@ namespace CupperCommand
 				{
 					var key = t.Substring(2);
 					// 2回目以降の --set は、前の値を上書きして失わないよう位置引数として渡す。
-					if (key == "set" && dict.ContainsKey(key) && i + 1 < list.Count && !list[i + 1].StartsWith("--"))
+					if (key == "set" && dict.ContainsKey(key) && HasValue(i))
 						dict[$"_{++pos}"] = list[++i];
-					else if (i + 1 < list.Count && !list[i + 1].StartsWith("--"))
+					else if (HasValue(i))
 						dict[key] = list[++i];
 					else
 						dict[key] = "true";
@@ -459,6 +459,10 @@ namespace CupperCommand
 				}
 			}
 			return dict.Count == 0 ? null : dict;
+
+			// 次のトークンが値かどうか。-y を値にすると、--dry-run -y で dry-run が効かず実際に送信してしまう。
+			bool HasValue(int index)
+				=> index + 1 < list.Count && !list[index + 1].StartsWith("--") && list[index + 1] != "-y";
 		}
 
 		/// <summary>

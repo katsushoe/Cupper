@@ -8,9 +8,9 @@
     <AssemblyName>cupper</AssemblyName>
     <RootNamespace>CupperCommand</RootNamespace>
     <!-- 製品バージョン（製品ごとに独立。表示用は接尾辞可、数値版は4パート数値） -->
-    <Version>3.1.7.0</Version>
-    <AssemblyVersion>3.1.7.0</AssemblyVersion>
-    <FileVersion>3.1.7.0</FileVersion>
+    <Version>3.1.7.1</Version>
+    <AssemblyVersion>3.1.7.1</AssemblyVersion>
+    <FileVersion>3.1.7.1</FileVersion>
     <Product>CupperCommand</Product>
   </PropertyGroup>
 
@@ -21,6 +21,10 @@
     -->
     <ProjectReference Include="..\Cupper.Core\Cupper.Core.csproj" />
     <ProjectReference Include="..\Cupper.Data\Cupper.Data.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Cupper.Data.Tests" />
   </ItemGroup>
 
 </Project>
