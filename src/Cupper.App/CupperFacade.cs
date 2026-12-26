@@ -19,7 +19,7 @@ namespace Cupper.App
 	/// 書き込みは DB writer プロセッサ（<see cref="DbWriterProcessor"/>）へ直列化し、
 	/// 読み取りは短命の接続で直接行う（WAL の並行読みを活かす）。
 	/// </summary>
-	public class CupperFacade
+	public partial class CupperFacade
 	{
 		private readonly AccountManager _accountManager;
 		private readonly IDbMailService _dbMail;

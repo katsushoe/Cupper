@@ -578,6 +578,7 @@ namespace Cupper.App
 		private static async Task<PipeResponse> ReceiveAsync(Dictionary<string, object>? args)
 		{
 			await EnsureAccountsAsync();
+			if (Flag(args, "full")) return await CliReceive.FullAsync(args);
 			if (Flag(args, "all"))
 			{
 				var total = await App.ReceiveAllOnceAsync();

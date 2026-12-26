@@ -183,7 +183,7 @@ namespace Cupper.App
 				if (!known.Contains(key))
 					return key.StartsWith('_') ? $"余分な引数があります: {CliData.S(args, key)}" : $"未対応のオプションです: --{key}";
 				// 値のない --key は CLI が "true" にする。値を省略できるのは SSL の指定とフラグだけ。
-				if (CliData.S(args, key) == "true" && key is not ("recv-ssl" or "smtp-ssl" or "yes" or "all" or "password"))
+				if (CliData.S(args, key) == "true" && key is not ("recv-ssl" or "smtp-ssl" or "yes" or "all" or "full" or "password"))
 					return $"--{key} の値を指定してください。";
 			}
 			return null;
