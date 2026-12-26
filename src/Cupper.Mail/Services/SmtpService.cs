@@ -4,6 +4,7 @@ using Cupper.Mail.Services.Smtp;
 using MailKit.Security;
 using MimeKit;
 using System;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -24,7 +25,30 @@ namespace Cupper.Mail.Services
 			ArgumentNullException.ThrowIfNull(message);
 
 			var mime = BuildMime(baseacc, message);
+			return await DeliverAsync(baseacc, smtpacc, mime, onStage,
+				client => client.SendAsync(mime, cancellationToken), cancellationToken).ConfigureAwait(false);
+		}
 
+		/// <inheritdoc/>
+		public async Task<SmtpSendResult> SendEmlAsync(BaseAccountDTO baseacc, SmtpAccountDTO smtpacc, OutgoingEml eml,
+			CancellationToken cancellationToken = default)
+		{
+			ArgumentNullException.ThrowIfNull(baseacc);
+			ArgumentNullException.ThrowIfNull(smtpacc);
+			ArgumentNullException.ThrowIfNull(eml);
+
+			// 宛先は明示して渡す。省略すると、.eml に Resent-* ヘッダーがある場合に To ではなくそちらへ送られる。
+			var sender = new MailboxAddress(string.Empty, baseacc.MailAddress);
+			var recipients = eml.To.Concat(eml.Cc).Concat(eml.Bcc).Distinct(StringComparer.OrdinalIgnoreCase)
+				.Select(x => new MailboxAddress(string.Empty, x)).ToList();
+			return await DeliverAsync(baseacc, smtpacc, eml.Message, null,
+				client => client.SendAsync(eml.Message, sender, recipients, cancellationToken), cancellationToken).ConfigureAwait(false);
+		}
+
+		/// <summary>接続・認証・送信・切断を行う。</summary>
+		private static async Task<SmtpSendResult> DeliverAsync(BaseAccountDTO baseacc, SmtpAccountDTO smtpacc, MimeMessage mime,
+			Action<SmtpSendStage>? onStage, Func<MailKit.Net.Smtp.SmtpClient, Task> send, CancellationToken cancellationToken)
+		{
 			// 送信控えの同期用 origin_hash（SYNC_DESIGN D14）。自分が生成した RFC822 全体から
 			// 受信側と同一規則（CRLF→LF 正規化＋SHA-256）で計算する。
 			string originHash;
@@ -39,7 +63,7 @@ namespace Cupper.Mail.Services
 			await ConnectAndAuthenticateAsync(client, baseacc, smtpacc, onStage, cancellationToken).ConfigureAwait(false);
 
 			onStage?.Invoke(SmtpSendStage.Sending);
-			await client.SendAsync(mime, cancellationToken).ConfigureAwait(false);
+			await send(client).ConfigureAwait(false);
 			await client.DisconnectAsync(true, cancellationToken).ConfigureAwait(false);
 
 			// MessageId は MimeKit が生成した実 Message-ID（<> 無し）。送信控えの message_id 保存と

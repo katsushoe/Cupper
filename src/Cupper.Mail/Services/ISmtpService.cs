@@ -17,6 +17,12 @@ namespace Cupper.Mail.Services
 		Task<SmtpSendResult> SendAsync(BaseAccountDTO baseacc, SmtpAccountDTO smtpacc, SendMessageDTO message,
 			Action<SmtpSendStage>? onStage = null, CancellationToken cancellationToken = default);
 
+		/// <summary>
+		/// .eml ファイルの内容をそのまま送信する（失敗時は例外）。宛先は .eml の To / Cc / Bcc。
+		/// </summary>
+		Task<SmtpSendResult> SendEmlAsync(BaseAccountDTO baseacc, SmtpAccountDTO smtpacc, OutgoingEml eml,
+			CancellationToken cancellationToken = default);
+
 		/// <summary>送信と同じ手順で接続と認証だけを行う（失敗時は例外）。メールは送信しない。</summary>
 		Task TestConnectionAsync(BaseAccountDTO baseacc, SmtpAccountDTO smtpacc, CancellationToken cancellationToken = default);
 	}

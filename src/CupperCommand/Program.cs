@@ -663,6 +663,11 @@ namespace CupperCommand
 			Console.WriteLine("              メールの自動削除につながる変更には -y が必要");
 			Console.WriteLine("  方式は ssl（値を省略した場合）/ starttls / auto / none。--password は値を省略すると入力を求める");
 			Console.WriteLine();
+			Console.WriteLine("送信（要バックエンド起動）:");
+			Console.WriteLine("  send --account <id> --to <宛先,..> --subject <件名> --body <本文|-> | --body-file <ファイル>");
+			Console.WriteLine("  send --account <id> --eml <ファイル.eml>   .eml の宛先・件名・本文・添付をそのまま送る");
+			Console.WriteLine("  --dry-run を付けると、内容を検査するだけで送信しない");
+			Console.WriteLine();
 			Console.WriteLine("添付ファイル（要バックエンド起動）:");
 			Console.WriteLine("  attachment list <mailId>               番号・名前・種別・サイズ・スキャン状態を表示");
 			Console.WriteLine("  attachment save <mailId> --index <n>|--all --out <フォルダ>   保存する（既存ファイルは上書きしない）");

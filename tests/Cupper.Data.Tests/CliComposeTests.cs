@@ -461,6 +461,146 @@ namespace Cupper.Data.Tests
 				Arg.Any<Action<SmtpSendStage>?>(), Arg.Any<CancellationToken>());
 		}
 
+		[Fact]
+		public async Task SendOneShot_DryRun_DoesNotSend()
+		{
+			var res = await Cmd("send", Args(
+				("account", _accountId.ToString()), ("to", "to@example.com"), ("subject", "件名"), ("body", "本文"), ("dry-run", "true")));
+
+			res.Ok.Should().BeTrue();
+			_smtp.ReceivedCalls().Should().BeEmpty();
+		}
+
+		// ───────── send --eml ─────────
+
+		private const string Eml =
+			"From: =?utf-8?B?5Za25qWt?= <FROM@example.com>\r\n" +
+			"To: A <a@example.com>, group: b@example.com;\r\nCc: c@example.com, a@example.com\r\nBcc: secret@example.com\r\n" +
+			"Resent-From: other@example.com\r\nResent-To: wrong@example.com\r\n" +
+			"Subject: =?utf-8?B?6KaL56mN?=\r\nMessage-ID: <keep-me@example.com>\r\nIn-Reply-To: <parent@example.com>\r\n" +
+			"Date: Tue, 01 Dec 2026 10:00:00 +0900\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=B\r\n\r\n" +
+			"--B\r\nContent-Type: text/plain; charset=us-ascii\r\n\r\nhello eml\r\n" +
+			"--B\r\nContent-Type: text/csv; name=x.csv\r\nContent-Disposition: attachment; filename=x.csv\r\n\r\n1,2\r\n--B--\r\n";
+
+		private string WriteEml(string text)
+		{
+			var path = Path.Combine(_root, Guid.NewGuid().ToString("N") + ".eml");
+			File.WriteAllText(path, text);
+			return path;
+		}
+
+		/// <summary>実物の送信処理を、この PC 内だけで待ち受ける簡易サーバーへ向ける。</summary>
+		private void SmtpGoesTo(FakeSmtpServer server)
+			=> _smtp.SendEmlAsync(Arg.Any<BaseAccountDTO>(), Arg.Any<SmtpAccountDTO>(), Arg.Any<OutgoingEml>(), Arg.Any<CancellationToken>())
+				.Returns(c => new SmtpService().SendEmlAsync(c.Arg<BaseAccountDTO>(),
+					new SmtpAccountDTO { SmtpHost = "127.0.0.1", SmtpPort = server.Port, SmtpSsl = EnumSslOption.None },
+					c.Arg<OutgoingEml>(), c.Arg<CancellationToken>()));
+
+		private Task<PipeResponse> SendEml(string path, params (string Key, string Value)[] more)
+			=> Cmd("send", Args(more.Append(("account", _accountId.ToString())).Append(("eml", path)).ToArray()));
+
+		[Fact]
+		public async Task SendEml_SendsFileAsIs_ToHeaderRecipients_AndSavesSentCopy()
+		{
+			using var server = new FakeSmtpServer();
+			SmtpGoesTo(server);
+
+			var res = await SendEml(WriteEml(Eml));
+
+			res.Ok.Should().BeTrue(res.Error);
+			server.Commands.Where(c => c.StartsWith("RCPT")).Select(c => c.Split('<', '>')[1]).Should()
+				.BeEquivalentTo("a@example.com", "b@example.com", "c@example.com", "secret@example.com");
+			server.Commands.Single(c => c.StartsWith("MAIL")).Should().Contain("<from@example.com>");
+			var data = server.Data.Should().ContainSingle().Subject;
+			data.Should().Contain("Message-ID: <keep-me@example.com>").And.Contain("hello eml").And.Contain("filename=x.csv")
+				.And.Contain("Tue, 01 Dec 2026 10:00:00 +0900").And.NotContain("secret@example.com");
+
+			await FlushWriterAsync();
+			using var conn = Open();
+			using var cmd = conn.CreateCommand();
+			cmd.CommandText = @"SELECT m.""ID"", m.""subject"", m.""message_id"", m.""origin_hash"",
+				(SELECT COUNT(*) FROM ""attachments"" a WHERE a.""mail_id"" = m.""ID"") FROM ""mails"" m WHERE m.""is_sent"" = 1;";
+			using var r = await cmd.ExecuteReaderAsync();
+			(await r.ReadAsync()).Should().BeTrue();
+			r.GetString(1).Should().Be("見積");
+			r.GetString(2).Should().Be("keep-me@example.com");
+			r.GetString(3).Should().NotBeEmpty();
+			r.GetInt64(4).Should().Be(1);
+			(await r.ReadAsync()).Should().BeFalse();
+		}
+
+		[Fact]
+		public async Task SendEml_WithoutFromDateMessageId_FillsThem()
+		{
+			using var server = new FakeSmtpServer();
+			SmtpGoesTo(server);
+
+			(await SendEml(WriteEml("To: a@example.com\r\nSubject: s\r\n\r\nbody\r\n"))).Ok.Should().BeTrue();
+
+			server.Data.Single().Should().Contain("from@example.com").And.Contain("Date: ").And.MatchRegex("Message-I[dD]: <.+@.+>");
+		}
+
+		[Fact]
+		public async Task SendEml_DryRun_ShowsContent_WithoutSendingOrSaving()
+		{
+			var res = await SendEml(WriteEml(Eml), ("dry-run", "true"));
+
+			res.Ok.Should().BeTrue(res.Error);
+			var data = System.Text.Json.JsonSerializer.SerializeToElement(res.Data);
+			data.GetProperty("sent").GetBoolean().Should().BeFalse();
+			data.GetProperty("bcc")[0].GetString().Should().Be("secret@example.com");
+			data.GetProperty("attachments")[0].GetString().Should().Be("x.csv");
+			_smtp.ReceivedCalls().Should().BeEmpty();
+			await FlushWriterAsync();
+			(await ReadSentMailAsync()).Should().BeNull();
+		}
+
+		[Theory]
+		[InlineData("From: other@example.com\r\nTo: a@example.com\r\nSubject: s\r\n\r\nx", "差出人")]
+		[InlineData("From: from@example.com, other@example.com\r\nTo: a@example.com\r\nSubject: s\r\n\r\nx", "差出人")]
+		[InlineData("From: from@example.com\r\nSubject: s\r\n\r\nx", "宛先")]
+		[InlineData("To: nobody\r\nSubject: s\r\n\r\nx", "宛先の形式")]
+		[InlineData("To: a@example.com\r\n\r\nx", "件名")]
+		[InlineData("ただの文章です。", "読み取れない")]
+		[InlineData("", "読み取れない")]
+		public async Task SendEml_UnsendableContent_IsRejected(string text, string expected)
+		{
+			var res = await SendEml(WriteEml(text));
+
+			res.Ok.Should().BeFalse();
+			res.Error.Should().Contain(expected);
+			_smtp.ReceivedCalls().Should().BeEmpty();
+		}
+
+		[Fact]
+		public async Task SendEml_BadArguments_AreRejected()
+		{
+			var path = WriteEml(Eml);
+			(await SendEml(path, ("to", "x@example.com"))).Error.Should().Contain("--to");
+			(await SendEml(path, ("_1", "extra"))).Error.Should().Contain("extra");
+			(await SendEml("true")).Error.Should().Contain("パス");
+			(await SendEml(path + ".missing")).Error.Should().Contain("見つかりません");
+			(await Cmd("send", Args(("account", "9999"), ("eml", path)))).Error.Should().Contain("アカウントが見つかりません");
+
+			var big = Path.Combine(_root, "big.eml");
+			using (var f = File.Create(big)) f.SetLength(OutgoingEml.MaxFileSize + 1);
+			(await SendEml(big)).Error.Should().Contain("大きすぎます");
+			_smtp.ReceivedCalls().Should().BeEmpty();
+		}
+
+		[Fact]
+		public async Task SendEml_WhenServerRejects_FailsWithoutSentCopy()
+		{
+			using var server = new FakeSmtpServer { RejectLoginFrom = 0 };
+			SmtpGoesTo(server);
+
+			(await SendEml(WriteEml(Eml))).Error.Should().Contain("送信に失敗しました");
+
+			server.Data.Should().BeEmpty();
+			await FlushWriterAsync();
+			(await ReadSentMailAsync()).Should().BeNull();
+		}
+
 		// ───────── ヘルパ ─────────
 
 		private void SmtpSucceeds()

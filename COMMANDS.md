@@ -128,11 +128,14 @@ AI が自己検証する際の正コマンドと、`cupper` CLI / 運用コマ�
 | コマンド | 役割 |
 | :--- | :--- |
 | `cupper send newmail [--dry-run] [-y]` | **作成中の新規メールを DB 保存＋SMTP送信**。成功で送信済みフォルダにコピー保存（`is_sent`）し、作成状態をクリア。`--dry-run` は送信前バリデーションのみ（実送信しない） |
-| `cupper send --account <id> --eml <file.eml>` | 既製 .eml を一発送信（自動化用） |
+| `cupper send --account <id> --eml <file.eml> [--dry-run]` ✅ | 既製 .eml をそのまま送信（自動化用） |
 | `cupper send --account <id> --to <a,..> --subject <s> --body <text\|->` | 引数一発送信（スクリプト用の最小形）。`--body` は本文テキストまたは `-`（標準入力） |
 | `cupper send --account <id> --to <a,..> --subject <s> --body-file <path>` | ファイルの内容を本文として送信（ファイル指定は `--body-file` のみ。`--body` にパスを渡すとエラー） |
 
 - 送信前バリデーション（差出/宛先/件名の必須・宛先書式）に失敗したら送信せずエラー。`cid:` 添付はファイル名ベースで解決（HTML本文から参照ありはインライン、未参照は通常添付）。
+- 一発送信も `--dry-run` を付けると、内容を検査するだけで送信しない。
+- `--eml` は、宛先（To / Cc / Bcc）・件名・本文・添付に .eml の内容を使う。`--to` などとは併用できない。差出人は `--account` のアドレスと同じでなければ送信しない（From がなければ補う）。Bcc の宛先にも届き、ヘッダーには残らない。ファイルの上限は 50 MB。
+- `--eml` で Date と Message-ID がない場合は補う。ある場合は変えないため、同じファイルを2回送ると同じ Message-ID のメールになる。
 
 ## mail（一覧・本文・状態） ⬜
 | コマンド | 役割 |

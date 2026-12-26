@@ -119,6 +119,24 @@ namespace Cupper.App
 			PostSentCopy(account, message, result.OriginHash, result.MessageId);
 		}
 
+		/// <summary>
+		/// .eml ファイルを指定アカウントから送信し、成功したら送信済みコピーを保存する。
+		/// 送信できない内容なら <see cref="FormatException"/>、送信失敗時は例外（いずれも保存は行わない）。
+		/// <paramref name="dryRun"/> が true なら検査だけを行い、サーバーへ接続しない。戻り値は .eml の内容と送信済みコピー。
+		/// </summary>
+		public async Task<(OutgoingEml Eml, EmailDTO SentCopy)> SendEmlAndSaveSentAsync(AccountDTO account, string path, bool dryRun = false, CancellationToken cancellationToken = default)
+		{
+			var eml = await OutgoingEml.LoadAsync(path, account.BaseAccount, cancellationToken);
+			// 控えは送信前に作る。送信後に作ると、読み取れない添付などで失敗したときに、送信済みなのにエラーになる。
+			var copy = await eml.ToSentCopyAsync(account);
+			if (dryRun) return (eml, copy);
+
+			var result = await _smtp.SendEmlAsync(account.BaseAccount, account.SmtpAccount, eml, cancellationToken);
+			copy = copy with { OriginHash = result.OriginHash };
+			_dbWriter.Post(new SaveMailUnitCommand(copy, account.BaseAccount.AccountName, _dbMail, _dbField, _dbAttachment));
+			return (eml, copy);
+		}
+
 		/// <summary>送信メッセージを「送信済み」フォルダ用 EmailDTO にして writer へ投げる（投げっぱなし）。</summary>
 		private void PostSentCopy(AccountDTO account, SendMessageDTO msg, string originHash, string messageId)
 		{

@@ -115,10 +115,13 @@ namespace Cupper.Data.Tests
 		}
 	}
 
-	/// <summary>認証までに応答する送信サーバー（メール本体は受け付けない）。</summary>
+	/// <summary>認証と送信に応答する送信サーバー。受け取った本文は <see cref="Data"/> に残す。</summary>
 	internal sealed class FakeSmtpServer : FakeMailServer
 	{
 		public FakeSmtpServer() : base(0) { }
+
+		/// <summary>DATA で受け取ったメール（ヘッダーと本文）。</summary>
+		public List<string> Data { get; } = new List<string>();
 
 		protected override async Task SessionAsync(StreamReader reader, StreamWriter writer, Func<string, bool> received)
 		{
@@ -131,6 +134,14 @@ namespace Cupper.Data.Tests
 				{
 					case "EHLO": await writer.WriteAsync("250-localhost\r\n250 AUTH PLAIN\r\n"); break;
 					case "AUTH": await writer.WriteLineAsync(Connections >= RejectLoginFrom ? "535 rejected" : "235 ok"); break;
+					case "MAIL":
+					case "RCPT": await writer.WriteLineAsync("250 ok"); break;
+					case "DATA":
+						await writer.WriteLineAsync("354 go");
+						var data = new StringBuilder();
+						while ((line = await reader.ReadLineAsync()) != null && line != ".") data.Append(line).Append('\n');
+						Data.Add(data.ToString());
+						await writer.WriteLineAsync("250 queued"); break;
 					case "QUIT": await writer.WriteLineAsync("221 bye"); return;
 					default: await writer.WriteLineAsync("502 not supported"); break;
 				}
