@@ -21,9 +21,9 @@ using Xunit;
 namespace Cupper.Data.Tests
 {
 	/// <summary>
-	/// <c>cupper receive --full</c> の検証。一時 DB と、ローカルの簡易メールサーバーを使う。
+	/// <c>cupper receive</c>（<c>--full</c> を含む）の検証。一時 DB と、ローカルの簡易メールサーバーを使う。
 	/// </summary>
-	public sealed class CliReceiveFullTests : IAsyncLifetime
+	public sealed class CliReceiveTests : IAsyncLifetime
 	{
 		private static readonly TimeSpan DefaultBudget = CliReceive.TimeBudget;
 
@@ -211,6 +211,52 @@ namespace Cupper.Data.Tests
 			r.Error.Should().Contain("受信に失敗しました").And.NotContain("dummy");
 			server.CountOf("PASS").Should().Be(1);
 		}
+
+		[Fact]
+		public async Task Plain_LoginRejected_FailsWithReason()
+		{
+			using var server = new FakePop3Server(1) { RejectLoginFrom = 1 };
+			var id = await AddAccountAsync(EnumAccountType.POP3, server);
+
+			var r = await RunAsync(("account", id));
+
+			r.Ok.Should().BeFalse("失敗を「新着0件」の成功として表示しない");
+			r.Error.Should().Contain($"受信に失敗しました (ID={id})").And.NotContain("dummy");
+		}
+
+		[Fact]
+		public async Task Plain_All_ContinuesAfterFailure_AndReportsFailedAccount()
+		{
+			using var bad = new FakePop3Server(1) { RejectLoginFrom = 1 };
+			using var good = new FakePop3Server(2);
+			var badId = await AddAccountAsync(EnumAccountType.POP3, bad);
+			await AddAccountAsync(EnumAccountType.POP3, good);
+
+			var r = await RunAsync(("all", "true"));
+
+			r.Ok.Should().BeFalse();
+			r.Error.Should().Contain("2 アカウント中 1 アカウント").And.Contain($"ID={badId}:").And.Contain("新着 2 件は保存済み");
+			Query("SELECT COUNT(*) FROM mails").Should().Equal("2");
+		}
+
+		[Fact]
+		public async Task Plain_All_Success_ReturnsTotal()
+		{
+			using var a = new FakePop3Server(1);
+			using var b = new FakePop3Server(2);
+			await AddAccountAsync(EnumAccountType.POP3, a);
+			await AddAccountAsync(EnumAccountType.POP3, b);
+
+			var data = Data(await RunAsync(("all", "true")));
+
+			data.GetProperty("scope").GetString().Should().Be("all");
+			data.GetProperty("received").GetInt32().Should().Be(3);
+			(a.CountOf("RETR") + b.CountOf("RETR")).Should().Be(0);
+		}
+
+		[Fact]
+		public async Task Plain_UnknownAccount_Fails()
+			=> (await RunAsync(("account", "999"))).Error.Should().StartWith("アカウントが見つかりません");
 
 		[Fact]
 		public async Task Full_All_ContinuesAfterFailure_AndReportsFailedAccount()

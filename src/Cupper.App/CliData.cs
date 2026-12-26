@@ -581,14 +581,14 @@ namespace Cupper.App
 			if (Flag(args, "full")) return await CliReceive.FullAsync(args);
 			if (Flag(args, "all"))
 			{
-				var total = await App.ReceiveAllOnceAsync();
-				return PipeResponse.Success(new { scope = "all", received = total });
+				var (total, failure) = await CliReceive.ReceiveAllAsync();
+				return failure ?? PipeResponse.Success(new { scope = "all", received = total });
 			}
 			var accountId = I(args, "account", "_1");
 			if (accountId == null)
 				return PipeResponse.Failure("--account <id> か --all が必要です（例: cupper receive --account 1）。");
-			var saved = await App.ReceiveOnceAsync(accountId.Value);
-			return PipeResponse.Success(new { accountId = accountId.Value, received = saved });
+			var (saved, error) = await CliReceive.ReceiveOneAsync(accountId.Value);
+			return error ?? PipeResponse.Success(new { accountId = accountId.Value, received = saved });
 		}
 
 		// ───────── helpers ─────────
