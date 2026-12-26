@@ -1,7 +1,7 @@
 # Cupper コマンド・ビルド・実行・発行
 
 AI が自己検証する際の正コマンドと、`cupper` CLI / 運用コマンドをまとめる。**警告0・エラー0**を完了条件とする（個人共通ルール準拠）。
-本リポジトリ（OSS）はエンジン＋`cupper` CLI＋常駐サービスで完結する。サーバ/クライアントアプリ・運用 GUI のビルド・発行は別リポジトリの製品が持ち、本書の対象外。
+本リポジトリ（OSS）はエンジン＋`cupper` CLI＋トレイで構成する。サーバ/クライアントアプリ・運用 GUI のビルド・発行は別リポジトリの製品が持ち、本書の対象外。
 
 # ビルド・テスト
 > パスはすべて**リポジトリルートからの相対**で記載する。コマンドはリポジトリルートをカレントディレクトリにして実行する。
@@ -11,7 +11,7 @@ AI が自己検証する際の正コマンドと、`cupper` CLI / 運用コマ�
 | **ソリューションビルド** | `dotnet build Cupper.sln` |
 | **単一プロジェクト** | `dotnet build src\CupperCommand\CupperCommand.csproj` |
 | **クリーン** | `dotnet clean Cupper.sln` |
-| **テスト** | `dotnet test Cupper.sln`（※テストプロジェクトは未作成。追加後に有効） |
+| **テスト** | `dotnet test Cupper.sln`（テストは `tests\Cupper.Data.Tests`） |
 
 # 実行（開発環境）
 > ℹ️ **ルート `$ROOT` は実行ファイルの位置から相対**で決まる（`cupper.exe`＝`$ROOT\bin` の 1 つ上、各コンポーネント＝`$ROOT\bin\<name>` の 2 つ上）。**発行済みバイナリ（`$ROOT\bin\...`）で実行すれば設定は不要**。`dotnet run` や VS からの起動（出力が `bin\Debug\...`）では相対が `$ROOT` にならないため、**開発時は発行済みバイナリで動かす**。どうしても `dotnet run` / VS でルートを固定したい場合は、環境変数 `CUPPER_HOME` に自分のインストール先を設定する（`launchSettings.json` には固有パスを持たせない）。
@@ -24,38 +24,40 @@ AI が自己検証する際の正コマンドと、`cupper` CLI / 運用コマ�
 
 | コマンド | 役割 |
 | :--- | :--- |
-| `cupper start backend` | バックエンドサーバを起動 |
+| `cupper start` | バックエンドサーバを起動 |
 | `cupper stop` | バックエンドサーバを停止（グレースフル） |
 | `cupper status` | 稼働状態の確認 |
 | `cupper kill` | 強制停止 |
 
 - Windows では CLI とトレイのどちらからも同じユーザーの受信サーバーを操作できる。
-- 接続先ポートは `storm_proc.dat` から自動取得（`cupper --port <n>` で上書き可）。詳細は `CONFIG.md`。
+- CupperStorm とは名前付きパイプで通信する（TCP ポートは使わない）。接続先は CupperStorm の配置先（`$ROOT`）ごとに決まる。詳細は `CONFIG.md`。
 
 # cupper CLI 全機能リファレンス（仕様）
 `cupper` はバックエンドの**全機能を CLI から実行できる**ことを目標とする（画面の描画以外のすべて）。GUI に依存せずヘッドレスで運用・自動化・他フロント連携できることを保証する。
 
-> **凡例**：✅=実装済 / ⬜=仕様（未実装・本書で設計）。現状 ✅ は `start`/`stop`/`kill`/`status`/`ping`/`version`/`help` のみ。以下のデータ系コマンドは ⬜（順次実装）。
+> 本書に載せるコマンドとオプションは、すべて実装済み（2026-12-27 に実装と照合）。
 
 ## 共通規約
 - 形式：`cupper <群> <動作> [引数] [--オプション]`（git 風サブコマンド）。
-- **出力形式**：`--format table|json|csv`（既定 `table`。`json` は機械可読＝スクリプト/他フロント連携用）。`--quiet` で装飾抑制、`-v/--verbose` で詳細。
-- **破壊的操作**（delete/remove/restore --hard 等）は確認を出す。`-y/--yes` で無確認実行（自動化用）。
-- **対象解決**：`--home <path>`（ルート上書き）/ `--port <n>`（接続ポート上書き。既定は `storm_proc.dat`）。
-- **実行モデル**：データコマンドは**常駐サービス `CupperStorm` に転送**して実行する（CupperStorm が DB を単一所有＝単一ライタで競合なし）。**CupperStorm が未起動ならエラー**（`cupper service start` で起動）。stdin やローカルファイルパスは CLI 側で読み込み・絶対パス化してから転送する。
-- **終了コード**：成功 0 / 失敗 非0（自動化で判定可能）。
+- **出力形式**：データコマンドの結果は常に JSON で標準出力に出す（形式を選ぶオプションはない）。エラーは標準エラーに出す。`start` / `stop` / `version` / `help` / `key` / `log tail` は文字列で出力する。
+- **破壊的操作**（`account remove`、`view remove`、`attr remove`、`mail delete --hard`、`db restore` など）は、`-y`（`--yes`）がなければ実行せずに中止する。対話式の確認は出さない。
+- **オプションの順序**：値を取らないオプション（`--hard`、`--dry-run`、`--add` など）の直後に `-y` や値を書くと、それがオプションの値として扱われ、指定が効かない。`-y` は前に置き（例：`mail delete 5 -y --hard`）、値を取らないオプションは最後に書く。
+- 多くのデータコマンドは、未対応のオプションを指定してもエラーにせず無視する。
+- **対象解決**：環境変数 `CUPPER_HOME`、なければ見つけた CupperStorm の配置先を対象にする（`CONFIG.md`）。コマンドのオプションでは指定できない。
+- **実行モデル**：データコマンドは**常駐サービス `CupperStorm` に転送**して実行する（CupperStorm が DB を単一所有＝単一ライタで競合なし）。**CupperStorm が未起動ならエラー**（`cupper start` で起動）。stdin やローカルファイルパスは CLI 側で読み込み・絶対パス化してから転送する。
+- **終了コード**：`0` 成功、`1` 失敗（引数の誤りを含む）、`3` CupperStorm に接続できない、`4` 通信エラー、`6` `kill` の失敗、`7` メールDB が使用中（`db migrate` / `db restore`）。`status` と `kill` は、停止中でも `0` を返す。
 - AI/RAG・要約・意味検索などの拡張機能は本 CLI の対象外（別レイヤ＝API スキルとして提供）。
 
-## プロセス制御（✅ 実装済）
+## プロセス制御
 | コマンド | 役割 |
 | :--- | :--- |
-| `cupper start [backend]` | バックエンドサーバを起動 |
+| `cupper start` | バックエンドサーバを起動 |
 | `cupper stop` | グレースフル停止 |
 | `cupper kill` | 強制停止 |
 | `cupper status` | 稼働状態＋ping 往復ms（停止時 Stopped） |
 | `cupper ping` | 疎通確認 |
-| `cupper version` / `-v` | バージョン表示 |
-| `cupper help` / `-h` | ヘルプ |
+| `cupper version` / `-v` / `--version` | バージョン表示 |
+| `cupper help` / `-h` / `--help` | ヘルプ |
 
 ## CupperStorm とトレイ（3.x）
 
@@ -66,7 +68,7 @@ AI が自己検証する際の正コマンドと、`cupper` CLI / 運用コマ�
 ## account（アカウント管理）
 | コマンド | 役割 |
 | :--- | :--- |
-| `cupper account list [--format ...]` | アカウント一覧 |
+| `cupper account list` | アカウント一覧 |
 | `cupper account show <id>` | 詳細表示（パスワードは表示しない） |
 | `cupper account add --name <n> --email <a> --recv pop3\|imap --recv-host <h> --smtp-host <h> --password [<pw>] [--recv-port <p>] [--recv-ssl [方式]] [--smtp-port <p>] [--smtp-ssl [方式]]` | アカウント追加（受信トレイ/送信済み/ごみ箱を自動生成） |
 | `cupper account edit <id> [--任意項目...]` | 指定した項目だけを変更（受信方式 `--recv` は変更不可） |
@@ -97,9 +99,9 @@ AI が自己検証する際の正コマンドと、`cupper` CLI / 運用コマ�
 ## receive（受信 POP3/IMAP）
 | コマンド | 役割 |
 | :--- | :--- |
-| `cupper receive --account <id>` / `--all` | 単発受信（1サイクル。ヘッダ先行同期＋本文/添付はオンデマンド）。✅実装 |
-| `cupper receive --account <id> --full` / `--all --full` | 受信した後、本文が未取得のメール（以前に受信した分を含む）の本文と添付まで取得する。✅実装 |
-| `cupper sync-log list [--account <id>] [--limit <n>]` | 受信サイクルのサマリ（`sync_logs`）（⬜） |
+| `cupper receive --account <id>` / `--all` | 単発受信（1サイクル。ヘッダ先行同期＋本文/添付はオンデマンド） |
+| `cupper receive --account <id> --full` / `--all --full` | 受信した後、本文が未取得のメール（以前に受信した分を含む）の本文と添付まで取得する |
+| `cupper sync-log list [--limit <n>]` | 全アカウントの受信サイクルのサマリ（`sync_logs`）。既定は100件 |
 
 受信に失敗したアカウント（接続・認証の失敗、オフライン）があれば、理由を表示して終了コード 1 を返す。`--all` では残りのアカウントの受信を続け、最後にまとめて報告する。
 
@@ -115,47 +117,49 @@ AI が自己検証する際の正コマンドと、`cupper` CLI / 運用コマ�
 ## tasks（プロセッサ監視）
 | コマンド | 役割 |
 | :--- | :--- |
-| `cupper tasks list` | 全プロセッサのキュー残件数（writer / smtp / DB reader / アカウント別 pop3・imap）を表示。`CupperStorm` 稼働中に有効。✅実装 |
+| `cupper tasks list` | 全プロセッサのキュー残件数（writer / smtp / DB reader / アカウント別 pop3・imap）を表示。`CupperStorm` 稼働中に有効 |
 
-## newmail（新規メール作成＝ステートフル） ⬜
+## newmail（新規メール作成＝ステートフル）
 引数を一度に並べず、**作成モードでフィールドを積み上げる**。**「現在の作成中メール」は CupperStorm が下書きとして保持**し、横断して編集する（ルートごとに1通。複数同時作成は将来 `--id` で対応）。
 
 | コマンド | 役割 |
 | :--- | :--- |
-| `cupper newmail init [--account <id>]` | **新規メール作成モード開始**。新しい下書きを作り「現在の作成中メール」にする（差出人＝指定 or 既定アカウント）。既存の作成中メールがあれば確認 |
+| `cupper newmail init [--account <id>] [-y]` | **新規メール作成モード開始**。新しい下書きを作り「現在の作成中メール」にする（差出人＝指定 or 先頭のアカウント）。作成中のメールが既にある場合は中止する。`-y` を付けると、保存済みの下書きも含めて破棄し、作り直す |
 | `cupper newmail from <account-id>` | 差出人アカウントを変更 |
-| `cupper newmail to <addr,..>` | 宛先 **To** を設定（再実行で上書き、`--add` で追記） |
+| `cupper newmail to <addr,..>` | 宛先 **To** を設定（再実行で上書き。追記は `newmail to <addr> --add` のように `--add` を最後に付ける。`cc` / `bcc` も同じ） |
 | `cupper newmail cc <addr,..>` / `cupper newmail bcc <addr,..>` | **Cc / Bcc** を設定 |
 | `cupper newmail subject <text>` | **件名**を設定 |
-| `cupper newmail body --text` | **本文**を複数行入力（標準入力・改行可）。**先頭が `..` の行で入力終了**（その行は本文に含めない）。`--html` でHTML本文、`--file <path>` でファイルから、`--text "<一行>"` で一行だけ即指定 |
+| `cupper newmail body --text` | **本文**を複数行入力（標準入力・改行可）。**先頭が `..` の行で入力終了**（その行は本文に含めない）。`--file <path>` でファイルから、`--text "<一行>"` で一行だけ即指定。HTML 本文にするには、これらに `--html` を併用する |
 | `cupper newmail attach <file> [...]` | 添付を追加（画像は本文へ `cid:` 挿入も可。`--list` で添付一覧、`--remove <name>` で除去） |
 | `cupper newmail show` | **現在の作成中メールを表示**（差出/宛先/Cc/Bcc/件名/本文/添付） |
 | `cupper newmail save` | 下書きとして DB 保存（送信しない） |
-| `cupper newmail clear`（=`cancel`） | 作成中メールを破棄 |
+| `cupper newmail clear`（=`cancel`） | 作成中メールを破棄（`save` で保存した DB の下書きも削除） |
 
-## send（送信・確定） ⬜
+## send（送信・確定）
 | コマンド | 役割 |
 | :--- | :--- |
-| `cupper send newmail [--dry-run] [-y]` | **作成中の新規メールを DB 保存＋SMTP送信**。成功で送信済みフォルダにコピー保存（`is_sent`）し、作成状態をクリア。`--dry-run` は送信前バリデーションのみ（実送信しない） |
-| `cupper send --account <id> --eml <file.eml> [--dry-run]` ✅ | 既製 .eml をそのまま送信（自動化用） |
+| `cupper send newmail [--dry-run]` | **作成中の新規メールを DB 保存＋SMTP送信**。成功で送信済みフォルダにコピー保存（`is_sent`）し、作成状態をクリア。`--dry-run` は送信前バリデーションのみ（実送信しない）。**送信前の確認は出ない** |
+| `cupper send --account <id> --eml <file.eml> [--dry-run]` | 既製 .eml をそのまま送信（自動化用） |
 | `cupper send --account <id> --to <a,..> --subject <s> --body <text\|->` | 引数一発送信（スクリプト用の最小形）。`--body` は本文テキストまたは `-`（標準入力） |
 | `cupper send --account <id> --to <a,..> --subject <s> --body-file <path>` | ファイルの内容を本文として送信（ファイル指定は `--body-file` のみ。`--body` にパスを渡すとエラー） |
 
 - 送信前バリデーション（差出/宛先/件名の必須・宛先書式）に失敗したら送信せずエラー。`cid:` 添付はファイル名ベースで解決（HTML本文から参照ありはインライン、未参照は通常添付）。
 - 一発送信も `--dry-run` を付けると、内容を検査するだけで送信しない。
+- ⚠️ `send` に `-y` は不要。`--dry-run -y` のように `--dry-run` の直後に書くと **`--dry-run` が効かず、実際に送信される**。
+- 一発送信では `--cc <a,..>`、`--bcc <a,..>`、`--html`（本文を HTML として送る）も使える。
 - `--eml` は、宛先（To / Cc / Bcc）・件名・本文・添付に .eml の内容を使う。`--to` などとは併用できない。差出人は `--account` のアドレスと同じでなければ送信しない（From がなければ補う）。Bcc の宛先にも届き、ヘッダーには残らない。ファイルの上限は 50 MB。
 - `--eml` で Date と Message-ID がない場合は補う。ある場合は変えないため、同じファイルを2回送ると同じ Message-ID のメールになる。
 
-## mail（一覧・本文・状態） ⬜
+## mail（一覧・本文・状態）
 | コマンド | 役割 |
 | :--- | :--- |
-| `cupper mail list [--account <id>] [--folder <id>] [--unread] [--starred] [--limit <n>] [--offset <n>] [--format ...]` | 一覧（フォルダ/状態で絞り込み） |
-| `cupper mail show <mail-id> [--body text\|html] [--headers] [--raw]` | 本文表示（`--raw` で生 RFC822） |
+| `cupper mail list --account <id> [--folder <種別>] [--limit <n>] [--offset <n>]` | 一覧（送信日時の新しい順。既定は100件）。種別は `inbox`（既定）/ `sent` / `trash` / `junk` / `draft` |
+| `cupper mail show <mail-id>` | ヘッダーの主な項目と本文（text / html の両方）を表示。本文が未取得なら `bodyFetched` が false |
 | `cupper mail read <mail-id>` / `unread <mail-id>` | 既読/未読 |
 | `cupper mail star <mail-id>` / `unstar <mail-id>` | スター付与/解除 |
-| `cupper mail delete <mail-id> [-y]` | ごみ箱へ（ソフト削除）。`--hard` で完全削除 |
+| `cupper mail delete <mail-id>` | ごみ箱へ（ソフト削除。`-y` は不要） |
+| `cupper mail delete <mail-id> -y --hard` | 完全削除（復元不可）。`--hard -y` の順に書くと `--hard` が効かず、ごみ箱への移動になる |
 | `cupper mail restore <mail-id>` | ごみ箱から復元 |
-| `cupper mail export <mail-id> --out <file.eml>` | .eml 書き出し |
 
 > ℹ️ `mail move`（フォルダ移動）は**仕様から廃止**（2026-07-26）。Cupper のフォルダはすべて「フィルタで見えるメールが決まるビュー」であり、メールを物理的に動かす操作は持たない。手動分類は属性付与（`attr set`）＋属性を条件にしたビューフォルダで行う。
 
@@ -172,22 +176,22 @@ AI が自己検証する際の正コマンドと、`cupper` CLI / 運用コマ�
 - `save` は、スキャナが使える場合に未スキャンの添付を先にスキャンする。検出済み（`Detected`）の添付が対象に含まれるときは、1件も保存せずエラーにする。スキャナが無い場合は `NotScanned` のまま保存する。
 - `scanStatus` は `NotScanned` / `Clean` / `Detected`。判定済みの添付は再スキャンせず、保存済みの結果を返す。スキャナが無い、または判定できなかった場合はエラーにする。
 
-## folder（フォルダ階層の参照） ⬜
+## folder（フォルダの参照）
 | コマンド | 役割 |
 | :--- | :--- |
-| `cupper folder list --account <id>` | フォルダ階層一覧（システムフォルダ＋ビューフォルダ） |
+| `cupper folder list --account <id>` | フォルダ一覧（システムフォルダ＋ビューフォルダ）。階層は `parentId` で表す |
 
 > ℹ️ `folder add/rename/remove`（ユーザフォルダの書き込み）は**仕様から廃止**（2026-07-26）。ユーザーが作るフォルダはすべてビューフォルダであり、作成・編集・削除は `view create / edit / remove` で行う（下記）。システムフォルダ（受信トレイ等）も実体はフラグを条件とするフィルタで、追加・削除の対象ではない。
 
-## view（ビューフォルダ＝保存検索） ⬜
+## view（ビューフォルダ＝保存検索）
 | コマンド | 役割 |
 | :--- | :--- |
 | `cupper view list --account <id>` | ビューフォルダ一覧 |
-| `cupper view create --account <id> --name <n> [--parent <id>] --rule <expr\|@file.json>` | 作成（条件はDSL文字列 or JSONファイル。下記「条件式」参照） |
+| `cupper view create --account <id> --name <n> [--parent <id>] --rule <expr\|@file.json>` | 作成（条件はDSL文字列 or JSONファイル。下記「条件式」参照）。`--parent` を省くと受信トレイの下に作る |
 | `cupper view show <id> --account <id>` | 条件表示（祖先ビューからの継承条件も含む） |
 | `cupper view edit <id> --rule <expr\|@file.json>` | 条件編集 |
 | `cupper view count <id> --account <id>` | 該当件数の試算（0件確認用） |
-| `cupper view remove <id> [-y]` | 削除 |
+| `cupper view remove <id> -y` | 削除 |
 
 ### 条件式（rule DSL）
 - 形式：`field op value` を `AND`/`OR` で連結。例：`--rule 'is_read=false AND from contains "@example.com"'`
@@ -200,41 +204,42 @@ AI が自己検証する際の正コマンドと、`cupper` CLI / 運用コマ�
 - `!=` は値が設定されているメールのみを対象とする。属性値が未設定のメールは `attr:<id> != <v>` に一致しない（未設定を選ぶには `is_empty` を使う）。空白のみの値は「設定済み」として扱う（`is_empty` に一致せず、`!=` の対象に入る）。
 - 存在しない拡張属性を指す条件（`attr:<id>` の属性が未作成または削除済み）は保存時にエラー。参照先が無い条件は等値なら無言で0件、`is_empty` なら全件に一致してしまい、原因が見えないため。属性の削除側も、条件から参照されていれば拒否する（`attr remove`）。
 
-## attr（拡張属性） ⬜
+## attr（拡張属性）
 | コマンド | 役割 |
 | :--- | :--- |
 | `cupper attr list` | 属性定義一覧 |
-| `cupper attr add --name <n> --type int\|decimal\|bool\|date\|text\|enum [--options a,b,c]` | 属性定義の追加 |
-| `cupper attr edit <id> [...]` / `cupper attr remove <id> [-y]` | 編集 / 削除 |
-| `cupper attr set <mail-id> --attr <id> --value <v>` | メールに属性値を付与 |
-| `cupper attr get <mail-id> [--attr <id>]` | メールの属性値を取得 |
+| `cupper attr add --name <n> [--type int\|decimal\|bool\|date\|text\|enum] [--options a,b,c]` | 属性定義の追加（`--type` の既定は `text`） |
+| `cupper attr edit <id> [--name <n>] [--type <型>] [--options a,b,c]` | 指定した項目だけを変更 |
+| `cupper attr remove <id> -y` | 削除 |
+| `cupper attr set <mail-id> --attr <id> --value <v>` | メールに属性値を付与（`--value` を省くと空の値を設定） |
+| `cupper attr get <mail-id>` | メールの属性値をすべて取得 |
 
 - `attr remove` は、その属性をビューの条件（`attr:<id>`）から参照しているビューが1つでもあると**削除を拒否**し、該当ビュー名をエラーに含めて返す。先にビューの条件を変更するか、ビューを削除してから実行する。
 - 参照が無い属性を削除した場合は、その属性の全メール値も連動して削除される。
 - 属性に種別の区分は無い（すべて同じ拡張属性として扱う）。2026-07-30 に導入した由来区分 `origin` は 2026-07-31 に廃止し、`attr list` の JSON からも除いた。
 
-## search（全文検索 FTS5） ⬜
+## search（全文検索 FTS5）
 | コマンド | 役割 |
 | :--- | :--- |
-| `cupper search "<query>" [--account <id>\|--all] [--limit <n>] [--format ...]` | 全文検索（表記ゆれ正規化・複数語AND・横断）。ヒット箇所を返す |
+| `cupper search "<query>" [--account <id>] [--limit <n>]` | 全文検索（表記ゆれ正規化・複数語AND）。`--account` を省くと全アカウントが対象。既定は200件で、ごみ箱のメールは含まない。該当メールの一覧を返す（ヒット箇所は返さない） |
 
 ## db / key / config / reputation / log（メンテ・基盤）
 | コマンド | 役割 |
 | :--- | :--- |
-| `cupper db migrate` ✅ | スキーマ初期化/マイグレーション（**バックエンド不要**・冪等。応答 `{ path, created, elapsedMs }`） |
-| `cupper db backup --out <file>` ✅ | メールDB を1ファイルに書き出す（要バックエンド起動。受信中も実行できる）。応答 `{ path, bytes, elapsedMs }`。既存のファイルは上書きしない |
-| `cupper db restore <file> -y` ✅ | メールDB をバックアップの内容に置き換える（**バックエンドの停止が必要**）。応答 `{ path, restoredFrom, previousDb, elapsedMs }`。`-y` がなければ対象を表示して中止する |
-| `cupper db vacuum` ✅ | DB を最適化して実ディスクを回収（本文圧縮後の縮小。要バックエンド起動） |
-| `cupper db stats` ✅ | DB サイズ/空きページ/本文圧縮済み件数（回収要否の判断用。要バックエンド起動） |
+| `cupper db migrate` | スキーマ初期化/マイグレーション（**バックエンド不要**・冪等。応答 `{ path, created, elapsedMs }`） |
+| `cupper db backup --out <file>` | メールDB を1ファイルに書き出す（要バックエンド起動。受信中も実行できる）。応答 `{ path, bytes, elapsedMs }`。既存のファイルは上書きしない |
+| `cupper db restore <file> -y` | メールDB をバックアップの内容に置き換える（**バックエンドの停止が必要**）。応答 `{ path, restoredFrom, previousDb, elapsedMs }`。`-y` がなければ対象を表示して中止する |
+| `cupper db vacuum` | DB を最適化して実ディスクを回収（本文圧縮後の縮小。要バックエンド起動） |
+| `cupper db stats` | DB サイズ/空きページ/本文圧縮済み件数（回収要否の判断用。要バックエンド起動） |
 | `cupper key status` | キーストア状態（DPAPI 保護状況） |
 | `cupper key export --out <file>` | 平文鍵の書き出し（別PC移行用＝`ExportPlainKey`） |
-| `cupper key import <file>` | 鍵の取り込み |
-| `cupper config get [<key>]` ✅ | CupperStorm の設定を表示する（**バックエンド不要**）。応答 `{ key, value, isDefault }`、項目を省くと全項目の配列 |
-| `cupper config set <key> <value\|--default>` ✅ | 設定を変更する（**バックエンド不要**）。CupperStorm の再起動後に有効。`--default` で既定値に戻す |
-| `cupper config path` ✅ | 設定/DB/ログの実パス表示（**バックエンド不要**）。応答 `{ root, config, configExists, mailDb, logs }` |
-| `cupper reputation update` ✅ | 評判DB（`reputation.db`）の更新DL（Pro スキャナ経由。OSS 単体は案内応答） |
-| `cupper reputation check <domain\|url>` ✅ | ドメイン/URL の評判照会（OSS 単体は Unknown） |
-| `cupper log tail [--type pop3\|imap\|smtp] [--lines <n>] [--follow]` ✅ | CupperStorm のログの末尾を表示する（**バックエンド不要**）。既定は50行、上限は10000行。`--follow` は Ctrl+C まで続きを表示する |
+| `cupper key import <file>` | 鍵の取り込み。DPAPI で保護された鍵（`key.dat.dpapi`）が既にある場合は中止する（先に退避が必要） |
+| `cupper config get [<key>]` | CupperStorm の設定を表示する（**バックエンド不要**）。応答 `{ key, value, isDefault }`、項目を省くと全項目の配列 |
+| `cupper config set <key> <value\|--default>` | 設定を変更する（**バックエンド不要**）。CupperStorm の再起動後に有効。`--default` で既定値に戻す |
+| `cupper config path` | 設定/DB/ログの実パス表示（**バックエンド不要**）。応答 `{ root, config, configExists, mailDb, logs }` |
+| `cupper reputation update` | 評判DB（`reputation.db`）の更新DL（Pro スキャナ経由。OSS 単体は案内応答） |
+| `cupper reputation check <domain\|url>` | ドメイン/URL の評判照会（OSS 単体は Unknown） |
+| `cupper log tail [--type pop3\|imap\|smtp] [--lines <n>] [--follow]` | CupperStorm のログの末尾を表示する（**バックエンド不要**）。既定は50行、上限は10000行。`--follow` は Ctrl+C まで続きを表示する |
 
 `config` の項目（設定ファイルは `$ROOT\Storm\config\cupperstorm.json`。ファイル内のほかの項目は変更しない）:
 
@@ -268,8 +273,8 @@ AI が自己検証する際の正コマンドと、`cupper` CLI / 運用コマ�
 cupper account add --name "営業" --email sales@example.com --recv imap --recv-host imap.example.com --smtp-host smtp.example.com --smtp-ssl --password
 cupper account test 1
 cupper receive --account 1
-cupper mail list --account 1 --unread --format json
-cupper search "見積 田中" --all --format json
+cupper mail list --account 1 --limit 20
+cupper search "見積 田中"
 
 # ビューフォルダ（未対応＝未読かつ未返信）を作成し件数確認
 cupper view create --account 1 --name "未対応" --rule 'is_read=false AND replied=false'
