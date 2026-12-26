@@ -132,12 +132,18 @@ AI が自己検証する際の正コマンドと、`cupper` CLI / 運用コマ�
 
 > ℹ️ `mail move`（フォルダ移動）は**仕様から廃止**（2026-07-26）。Cupper のフォルダはすべて「フィルタで見えるメールが決まるビュー」であり、メールを物理的に動かす操作は持たない。手動分類は属性付与（`attr set`）＋属性を条件にしたビューフォルダで行う。
 
-## attachment（添付） ⬜
+## attachment（添付）
 | コマンド | 役割 |
 | :--- | :--- |
-| `cupper attachment list <mail-id>` | 添付一覧（名前/種別/サイズ/スキャン状態） |
-| `cupper attachment save <mail-id> (--index <n>\|--all) --out <dir>` | 保存 |
-| `cupper attachment scan <mail-id> [--index <n>]` | ウイルススキャン（AMSI/Defender・`scan_status` 更新） |
+| `cupper attachment list <mail-id>` | 添付一覧（番号/名前/種別/サイズ/スキャン状態） |
+| `cupper attachment save <mail-id> (--index <n>\|--all) --out <dir>` | 保存（フォルダが無ければ作る。既存ファイルは上書きしない） |
+| `cupper attachment scan <mail-id> [--index <n>]` | ウイルススキャン（`scan_status` 更新。スキャナは Pro 版の CupperStorm が提供） |
+
+- `--index` は `attachment list` が返す番号（1 から）。
+- 本文が未取得のメールは、サーバーから本文と添付を取得して DB に保存してから実行する。取得できなければエラーにする。
+- `save` で同名のファイルがある場合は `名前 (2).拡張子` のように番号を付ける。ファイル名に使えない文字は `_` に置き換える。
+- `save` は、スキャナが使える場合に未スキャンの添付を先にスキャンする。検出済み（`Detected`）の添付が対象に含まれるときは、1件も保存せずエラーにする。スキャナが無い場合は `NotScanned` のまま保存する。
+- `scanStatus` は `NotScanned` / `Clean` / `Detected`。判定済みの添付は再スキャンせず、保存済みの結果を返す。スキャナが無い、または判定できなかった場合はエラーにする。
 
 ## folder（フォルダ階層の参照） ⬜
 | コマンド | 役割 |

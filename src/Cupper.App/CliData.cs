@@ -14,7 +14,7 @@ using Cupper.Data;        // MailDbConnection
 namespace Cupper.App
 {
 	/// <summary>
-	/// データコマンド（account/mail/folder/view/attr/search/sync-log/receive ほか）を
+	/// データコマンド（account/mail/attachment/folder/view/attr/search/sync-log/receive ほか）を
 	/// OSS データ層ファサード（Cupper.App）で実行する。CupperStorm 内で動作し、
 	/// CLI（cupper）から名前付きパイプ越しに呼ばれる。コマンド名は "群.動作"（例: mail.list）。
 	/// </summary>
@@ -44,6 +44,9 @@ namespace Cupper.App
 				case "account.test":   return await CliAccount.TestAsync(args);
 				case "mail.list":     return await MailListAsync(args);
 				case "mail.show":     return await MailShowAsync(args);
+				case "attachment.list": return await CliAttachment.ListAsync(args);
+				case "attachment.save": return await CliAttachment.SaveAsync(args);
+				case "attachment.scan": return await CliAttachment.ScanAsync(args);
 				case "folder.list":   return await FolderListAsync(args);
 				case "view.list":     return await ViewListAsync(args);
 				case "view.show":     return await ViewShowAsync(args);

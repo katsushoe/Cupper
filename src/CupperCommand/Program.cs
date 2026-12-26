@@ -401,7 +401,7 @@ namespace CupperCommand
 		// データコマンドの群（"群 動作" 形式）。search のみ動作なし。
 		// db（vacuum/stats 等の DB メンテ）も backend へ委譲する（DB 単独所有者が実行）。
 		private static readonly HashSet<string> DataGroups = new(StringComparer.OrdinalIgnoreCase)
-			{ "account", "mail", "folder", "view", "attr", "sync-log", "newmail", "send", "receive", "tasks", "db", "reputation" };
+			{ "account", "mail", "attachment", "folder", "view", "attr", "sync-log", "newmail", "send", "receive", "tasks", "db", "reputation" };
 
 		/// <summary>
 		/// データコマンドをパイプ要求へ変換する。
@@ -656,6 +656,12 @@ namespace CupperCommand
 			Console.WriteLine("  account test <id>                      受信・送信サーバーへの接続と認証を確かめる");
 			Console.WriteLine("  account remove <id> -y                 アカウントを削除する（受信済みメールは残る）");
 			Console.WriteLine("  方式は ssl（値を省略した場合）/ starttls / auto / none。--password は値を省略すると入力を求める");
+			Console.WriteLine();
+			Console.WriteLine("添付ファイル（要バックエンド起動）:");
+			Console.WriteLine("  attachment list <mailId>               番号・名前・種別・サイズ・スキャン状態を表示");
+			Console.WriteLine("  attachment save <mailId> --index <n>|--all --out <フォルダ>   保存する（既存ファイルは上書きしない）");
+			Console.WriteLine("  attachment scan <mailId> [--index <n>] ウイルススキャン（スキャナは Pro 版の CupperStorm が必要）");
+			Console.WriteLine("  本文が未取得のメールは、サーバーから本文と添付を取得して保存してから実行する");
 			Console.WriteLine();
 			Console.WriteLine("DB メンテナンス:");
 			Console.WriteLine("  db migrate                    スキーマ初期化/マイグレーション（バックエンド不要・冪等）");

@@ -172,7 +172,7 @@ namespace Cupper.App
 		}
 
 		/// <summary>打ち間違いを黙って無視しないよう、未知のオプションと値の欠落を拒否する。</summary>
-		private static string? CheckOptions(Dictionary<string, object>? args, IEnumerable<string> allowed, int maxPositional)
+		internal static string? CheckOptions(Dictionary<string, object>? args, IEnumerable<string> allowed, int maxPositional)
 		{
 			if (args == null) return null;
 			var known = allowed.ToHashSet();
@@ -182,8 +182,8 @@ namespace Cupper.App
 			{
 				if (!known.Contains(key))
 					return key.StartsWith('_') ? $"余分な引数があります: {CliData.S(args, key)}" : $"未対応のオプションです: --{key}";
-				// 値のない --key は CLI が "true" にする。値を省略できるのは SSL の指定と確認フラグだけ。
-				if (CliData.S(args, key) == "true" && key is not ("recv-ssl" or "smtp-ssl" or "yes" or "password"))
+				// 値のない --key は CLI が "true" にする。値を省略できるのは SSL の指定とフラグだけ。
+				if (CliData.S(args, key) == "true" && key is not ("recv-ssl" or "smtp-ssl" or "yes" or "all" or "password"))
 					return $"--{key} の値を指定してください。";
 			}
 			return null;
@@ -267,7 +267,7 @@ namespace Cupper.App
 			if (CliData.S(args, prefix + "-port") is { } portText)
 			{
 				if (!int.TryParse(portText, out var newPort) || newPort is < 1 or > 65535)
-					return (host, port, ssl, $"--{prefix}-port は 1〜65535 の数値を指定してください。");
+					return (host, port, ssl, $"--{prefix}-port は 1 から 65535 までの数値を指定してください。");
 				port = newPort;
 			}
 			return (host, port, ssl, null);
