@@ -72,12 +72,27 @@ AI が自己検証する際の正コマンドと、`cupper` CLI / 運用コマ�
 | `cupper account edit <id> [--任意項目...]` | 指定した項目だけを変更（受信方式 `--recv` は変更不可） |
 | `cupper account remove <id> -y` | 削除（受信済みメールは残る） |
 | `cupper account test <id>` | 受信/送信サーバへの接続・認証テスト（メールの取得・送信はしない） |
-| `cupper account options <id> [--set key=value ...]` | 保存期限/表示/列設定等の取得・変更（未実装） |
+| `cupper account options <id> [--set key=value ...]` | 保存期限・表示・署名の設定を表示。`--set` を付けると、指定した項目だけを変更 |
 
 - `--password` は値を省略すると、画面に表示せずに入力を求める（リダイレクト時は標準入力の1行を読む）。値を直接書くとコマンド履歴に残る。
 - SSL の方式は `ssl`（値を省略した場合）/ `starttls` / `auto` / `none`。追加時の既定は受信が `ssl`（IMAP 993・POP3 995）、送信が `starttls`（587）。方式だけを変えると、ポートもその方式の標準になる。
 - ログイン名には受信・送信ともメールアドレスとパスワードを使う。`--user` / `--smtp-user` はメールアドレスと同じ値だけを受け付け、送信専用のパスワードには対応しない。
 - 追加したアカウントは次の定期受信から受信する。起動中の CupperAgent の画面には、アカウントを読み直すまで反映されない。
+
+`account options` の項目（`--set` は `--set a=1 b=2` とも `--set a=1 --set b=2` とも書ける）:
+
+| 項目 | 値 |
+| :--- | :--- |
+| `saving` | メールサーバーに残すメール。`by-date`（`saving-days` 日を過ぎたら削除）/ `by-count`（新しい `saving-mails` 通だけ残す）/ `starred`（スター付きだけ残す）/ `none`（残さない） |
+| `saving-days` / `saving-mails` | 0〜100。0 は削除しない |
+| `junk-days` | 迷惑メールを自動で削除するまでの日数。0〜365。0 は削除しない（削除は CupperAgent が行う） |
+| `view-format` | 本文の表示形式。`text` / `html` |
+| `header-fields` | メール詳細に表示する項目（カンマ区切り）。`subject` `from` `to` `cc` `date` `message_id` `reply_to` `return_path` `list_id` `references` `in_reply_to` `x_priority` `importance` |
+| `list-columns` | メール一覧の列（カンマ区切り・表示順）。`starred` `id` `subject` `from` `to` `date` と、拡張属性の `attr:<属性ID>` |
+| `signature` | 署名。改行を含められる。`signature=` で消去 |
+
+- メールサーバーや迷惑メールの自動削除につながる変更には `-y` が必要。付けない場合は、何が削除されるかを表示して中止する。
+- 誤りのある項目が1つでもあれば、何も変更しない。
 
 ## receive（受信 POP3/IMAP）
 | コマンド | 役割 |

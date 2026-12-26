@@ -159,7 +159,7 @@ namespace Cupper.App
 		/// 対象アカウントを DB から読み直して返す。CupperAgent など別プロセスの変更を、
 		/// 保持中の古い内容で上書きしないため、メモリ上の値は使わない。
 		/// </summary>
-		private static async Task<(AccountDTO? Account, PipeResponse? Error)> LoadAsync(Dictionary<string, object>? args, string verb)
+		internal static async Task<(AccountDTO? Account, PipeResponse? Error)> LoadAsync(Dictionary<string, object>? args, string verb)
 		{
 			var id = CliData.I(args, "_1");
 			if (id == null) return (null, PipeResponse.Failure($"アカウントIDが必要です（例: cupper account {verb} 1）。"));

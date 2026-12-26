@@ -19,7 +19,7 @@ using Xunit;
 namespace Cupper.Data.Tests
 {
 	/// <summary>
-	/// <c>cupper account add / edit / remove / test</c> の検証。一時 DB と、この PC 内だけで待ち受ける
+	/// <c>cupper account add / edit / remove / test / options</c> の検証。一時 DB と、この PC 内だけで待ち受ける
 	/// 簡易メールサーバーを使い、実際のアカウントや外部ネットワークには触れない。
 	/// </summary>
 	public sealed class CliAccountTests : IAsyncLifetime
@@ -309,6 +309,138 @@ namespace Cupper.Data.Tests
 				cmd.Parameters.Add(p);
 			}
 			(await cmd.ExecuteNonQueryAsync()).Should().Be(1);
+		}
+		// ───────── options ─────────
+
+		private static Task<JsonElement> SetAsync(long id, string set, bool yes = false)
+			=> OkAsync("account.options", yes ? Args(("_1", id), ("set", set), ("yes", "true")) : Args(("_1", id), ("set", set)));
+
+		private static async Task<long> NewAccountAsync()
+			=> (await OkAsync("account.add", AddArgs())).GetProperty("id").GetInt64();
+
+		[Fact]
+		public async Task Options_WithoutSavedRow_ShowsDefaults()
+		{
+			var row = await OkAsync("account.options", Args(("_1", await NewAccountAsync())));
+
+			row.GetProperty("saving").GetString().Should().Be("by-date");
+			row.GetProperty("savingDays").GetInt32().Should().Be(0);
+			row.GetProperty("junkDays").GetInt32().Should().Be(0);
+			row.GetProperty("viewFormat").GetString().Should().Be("text");
+			row.GetProperty("listColumns").GetString().Should().Be("starred,subject,from,to,date");
+		}
+
+		[Fact]
+		public async Task Options_Set_ChangesOnlyGivenItems_AndKeepsOthers()
+		{
+			var id = await NewAccountAsync();
+			await CliData.App.SaveAccountOptionsAsync(new AccountOptionsDTO
+			{
+				AccountId = id, SavingOption = (int)EnumSavingOption.SaveAndDeleteByCount, MailSavingMails = 40,
+				MailSavingDays = 7, JunkRetentionDays = 30, MailFormat = "html", Signature = "旧",
+			});
+
+			// 2つ目以降の 項目=値 は CLI から位置引数で届く
+			await OkAsync("account.options", Args(
+				("_1", id), ("set", "view-format=HTML"), ("_2", "header-fields=subject, message_id,subject"),
+				("_3", "list-columns=date,id"), ("_4", "signature=営業部\r\n電話=000")));
+
+			var o = await CliData.App.LoadAccountOptionsAsync(id);
+			o.Should().BeEquivalentTo(new AccountOptionsDTO
+			{
+				ID = o.ID, AccountId = id, SavingOption = (int)EnumSavingOption.SaveAndDeleteByCount, MailSavingMails = 40,
+				MailSavingDays = 7, JunkRetentionDays = 30, MailFormat = "html", Signature = "営業部\n電話=000",
+				ViewFormat = "html", DetailHeaderFields = "subject,message_id", ListColumns = "date,id",
+			});
+
+			(await SetAsync(id, "signature=")).GetProperty("signature").GetString().Should().BeEmpty();
+		}
+
+		[Fact]
+		public async Task Options_IdAfterSettings_IsAccepted()
+		{
+			var id = await NewAccountAsync();
+			await OkAsync("account.options", Args(("set", "view-format=html"), ("_1", "list-columns=id"), ("_2", id)));
+			(await CliData.App.LoadAccountOptionsAsync(id)).ListColumns.Should().Be("id");
+		}
+
+		[Theory]
+		[InlineData("saving=none", "すべて")]
+		[InlineData("saving=starred", "スターのない")]
+		[InlineData("saving-days=30", "30日")]
+		[InlineData("junk-days=14", "迷惑メール")]
+		public async Task Options_DeletingChange_RequiresYes(string set, string expected)
+		{
+			var id = await NewAccountAsync();
+			var before = await OkAsync("account.options", Args(("_1", id)));
+
+			(await NgAsync("account.options", Args(("_1", id), ("set", set)))).Should().Contain(expected).And.Contain("--yes");
+			(await OkAsync("account.options", Args(("_1", id)))).GetRawText().Should().Be(before.GetRawText());
+
+			(await SetAsync(id, set, yes: true)).GetRawText().Should().NotBe(before.GetRawText());
+		}
+
+		[Fact]
+		public async Task Options_ByCount_RequiresYesOnlyWhenItDeletes()
+		{
+			var id = await NewAccountAsync();
+			(await SetAsync(id, "saving=by-count")).GetProperty("saving").GetString().Should().Be("by-count");
+			(await NgAsync("account.options", Args(("_1", id), ("set", "saving-mails=50")))).Should().Contain("50通");
+			await SetAsync(id, "saving-mails=50", yes: true);
+
+			// 削除に関わらない変更と、削除をやめる変更は確認しない
+			await SetAsync(id, "view-format=html");
+			await SetAsync(id, "saving-mails=0");
+		}
+
+		[Theory]
+		[InlineData("saving=all", "by-date")]
+		[InlineData("saving-days=101", "100")]
+		[InlineData("saving-mails=-1", "100")]
+		[InlineData("junk-days=366", "365")]
+		[InlineData("junk-days=abc", "365")]
+		[InlineData("view-format=pdf", "html")]
+		[InlineData("header-fields=subject,bogus", "bogus")]
+		[InlineData("list-columns=attr:999", "attr:999")]
+		[InlineData("list-columns=,", "1つ以上")]
+		[InlineData("mail-format=html", "未対応の項目")]
+		[InlineData("view-format", "項目=値")]
+		[InlineData("true", "値を指定")]
+		public async Task Options_InvalidValue_ChangesNothing(string set, string expected)
+		{
+			var id = await NewAccountAsync();
+			var before = await OkAsync("account.options", Args(("_1", id)));
+
+			// 正しい項目と一緒に指定しても、一部だけが反映されることはない
+			var error = await NgAsync("account.options", Args(("_1", id), ("set", set), ("_2", "signature=x"), ("yes", "true")));
+
+			error.Should().Contain(expected);
+			(await OkAsync("account.options", Args(("_1", id)))).GetRawText().Should().Be(before.GetRawText());
+		}
+
+		[Fact]
+		public async Task Options_BadArguments_AreRejected()
+		{
+			var id = await NewAccountAsync();
+			(await NgAsync("account.options")).Should().Contain("アカウントID");
+			(await NgAsync("account.options", Args(("_1", 9999)))).Should().Contain("見つかりません");
+			(await NgAsync("account.options", Args(("_1", id), ("_2", "view-format=html")))).Should().Contain("--set");
+			(await NgAsync("account.options", Args(("_1", id), ("_2", "2")))).Should().Contain("余分な引数");
+			(await NgAsync("account.options", Args(("_1", id), ("view-format", "html")))).Should().Contain("--view-format");
+			(await NgAsync("account.options", Args(("_1", id), ("set", "junk-days=0"), ("_2", "junk-days=1")))).Should().Contain("2回");
+		}
+
+		[Fact]
+		public async Task Options_ListColumns_AcceptsDefinedAttribute()
+		{
+			var id = await NewAccountAsync();
+			long attrId;
+			using (var conn = MailDbConnection.OpenConnection())
+				attrId = await new DbMailAttributeService(new ConnectionProvider(MailDbConnection.ConnectionString))
+					.InsertAsync(conn, new MailAttributeDTO { Name = "案件" });
+
+			(await SetAsync(id, $"list-columns=subject,attr:{attrId}")).GetProperty("listColumns").GetString()
+				.Should().Be($"subject,attr:{attrId}");
 		}
 	}
 }

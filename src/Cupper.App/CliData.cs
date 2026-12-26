@@ -42,6 +42,7 @@ namespace Cupper.App
 				case "account.edit":   return await CliAccount.EditAsync(args);
 				case "account.remove": return await CliAccount.RemoveAsync(args);
 				case "account.test":   return await CliAccount.TestAsync(args);
+				case "account.options": return await CliAccountOptions.HandleAsync(args);
 				case "mail.list":     return await MailListAsync(args);
 				case "mail.show":     return await MailShowAsync(args);
 				case "attachment.list": return await CliAttachment.ListAsync(args);

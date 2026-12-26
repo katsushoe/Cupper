@@ -436,7 +436,10 @@ namespace CupperCommand
 				if (t.StartsWith("--"))
 				{
 					var key = t.Substring(2);
-					if (i + 1 < list.Count && !list[i + 1].StartsWith("--"))
+					// 2回目以降の --set は、前の値を上書きして失わないよう位置引数として渡す。
+					if (key == "set" && dict.ContainsKey(key) && i + 1 < list.Count && !list[i + 1].StartsWith("--"))
+						dict[$"_{++pos}"] = list[++i];
+					else if (i + 1 < list.Count && !list[i + 1].StartsWith("--"))
 						dict[key] = list[++i];
 					else
 						dict[key] = "true";
@@ -655,6 +658,9 @@ namespace CupperCommand
 			Console.WriteLine("  account edit <id> [変更する項目だけ指定]   （受信方式 --recv は変更不可）");
 			Console.WriteLine("  account test <id>                      受信・送信サーバーへの接続と認証を確かめる");
 			Console.WriteLine("  account remove <id> -y                 アカウントを削除する（受信済みメールは残る）");
+			Console.WriteLine("  account options <id> [--set 項目=値 ...]  保存期限・表示・署名の設定を表示／変更する");
+			Console.WriteLine("              項目: saving / saving-days / saving-mails / junk-days / view-format / header-fields / list-columns / signature");
+			Console.WriteLine("              メールの自動削除につながる変更には -y が必要");
 			Console.WriteLine("  方式は ssl（値を省略した場合）/ starttls / auto / none。--password は値を省略すると入力を求める");
 			Console.WriteLine();
 			Console.WriteLine("添付ファイル（要バックエンド起動）:");
