@@ -524,7 +524,7 @@ namespace Cupper.App
 			// 削除前保存コールバック（POP3/IMAP 共通。full.Pop3Uid は各プロトコルの保存形式の UID）
 			Func<EmailDTO, Task> saveBeforeDelete = async (full) =>
 			{
-				if (!byUid.TryGetValue(full.Pop3Uid, out var m))
+				if (!byUid.TryGetValue(full.Pop3Uid, out var m) || m.Id == 0) // ID=0 は完全削除済み（保存先の行がない）
 					return;
 
 				// サーバ削除より前に確実にコミットさせるため writer の完了を待つ（パターンA）

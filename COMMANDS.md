@@ -162,7 +162,7 @@ AI が自己検証する際の正コマンドと、`cupper` CLI / 運用コマ�
 | `cupper mail read <mail-id>` / `unread <mail-id>` | 既読/未読 |
 | `cupper mail star <mail-id>` / `unstar <mail-id>` | スター付与/解除 |
 | `cupper mail delete <mail-id>` | ごみ箱へ（ソフト削除。`-y` は不要） |
-| `cupper mail delete <mail-id> --hard -y` | 完全削除（復元不可） |
+| `cupper mail delete <mail-id> --hard -y` | 完全削除（復元不可）。サーバーに同じメールが残っていても、次の受信で取り込み直さない。この判定のため、識別番号（UID。POP3 で UID がないメールは Message-ID）と送信日時だけを DB に残す |
 | `cupper mail restore <mail-id>` | ごみ箱から復元 |
 
 > ℹ️ `mail move`（フォルダ移動）は**仕様から廃止**（2026-07-26）。Cupper のフォルダはすべて「フィルタで見えるメールが決まるビュー」であり、メールを物理的に動かす操作は持たない。手動分類は属性付与（`attr set`）＋属性を条件にしたビューフォルダで行う。
@@ -202,6 +202,12 @@ AI が自己検証する際の正コマンドと、`cupper` CLI / 運用コマ�
 - 組み込みフィールド：`subject` `from` `to` `date` `is_read` `is_starred` `has_attachment` `replied`、拡張属性は `attr:<id>`。
 - 演算子：`=` `!=` `contains` `starts_with` `ends_with` `>` `<` `>=` `<=` `between` `is_empty`。
 - 複雑な条件は `@rules.json`（同じ JSON 構造）で渡す。矛盾（充足不能）・値未入力は保存時にエラー（`view create` / `view edit` の両方で、祖先ビューの条件を継承したうえで検査する）。
+- フィールドの型として読み取れない値と、末尾に残った `AND`/`OR` は保存時にエラーにする（`@rules.json` の値も同じ）。
+  - 真偽（`is_read` `is_starred` `has_attachment` `replied` と `bool` の属性）：`true` / `false`（`1` `yes` `on` `y` `t` と `0` `no` `off` `n` `f` も可）。
+  - 日付：`date` は `2026-12-31`、`"2026-12-31 10:30"` など。`date` 型の属性は `yyyy-MM-dd` だけ（`contains` `starts_with` `ends_with` では `2026-12` のような一部も可）。
+  - 数値：`int` と `decimal` の属性。
+  - `between` は `下限,上限` の2つを指定する（例：`date between 2026-01-01,2026-12-31`）。1つだけ書くと、下限と上限に同じ値を使う。
+  - `enum` の属性の値が選択肢にあるかどうかは検査しない。
 - `@rules.json` の `field` と `operator` は DSL と同じ規則で検証・正規化する。未知のフィールド・演算子はエラー、`attr:01` のような表記ゆれは `attr:1` へ正規化して保存する。
 - 各ビューの**先頭条件の `conj` は保存時に `AND` へ正規化**する。先頭条件は「直前の条件との結合」を持たず、祖先ビューの条件とは必ず `AND` で合成するため（`OR` を保存できると `(祖先) OR (自身)` になり、上記「祖先条件を AND 合成」に反する）。2件目以降の `OR` は指定どおり保持する。
 - 矛盾の検査は、条件列を `OR` で分割した単位（`AND` だけで連結された並び）ごとに行い、**すべての単位が充足不能なときだけ**エラーにする。`OR` はどれか1つ成立すれば足りるため（例：`subject="a" OR subject="b"` はエラーにならない）。
@@ -215,9 +221,17 @@ AI が自己検証する際の正コマンドと、`cupper` CLI / 運用コマ�
 | `cupper attr add --name <n> [--type int\|decimal\|bool\|date\|text\|enum] [--options a,b,c]` | 属性定義の追加（`--type` の既定は `text`） |
 | `cupper attr edit <id> [--name <n>] [--type <型>] [--options a,b,c]` | 指定した項目だけを変更 |
 | `cupper attr remove <id> -y` | 削除 |
-| `cupper attr set <mail-id> --attr <id> --value <v>` | メールに属性値を付与（`--value` を省くと空の値を設定） |
+| `cupper attr set <mail-id> --attr <id> --value <v>` | メールに属性値を付与（`--value` を省くか空にすると未設定に戻す） |
 | `cupper attr get <mail-id>` | メールの属性値をすべて取得 |
 
+- 次の指定は保存せずにエラーにする：未知の型、ほかの属性と同じ名前（前後の空白は除いて比べる）、属性の型に合わない値、存在しない属性・メールの ID。
+- `attr set` の値の形式：
+  - `int`：整数。`decimal`：数値（桁区切りは不可）。
+  - `bool`：`true` / `false`。`1` `yes` `on` `y` `t` は `true`、`0` `no` `off` `n` `f` は `false` として保存する。ビューの条件では `1` と `true`、`0` と `false` を同じ値として比べる。
+  - `date`：`yyyy-MM-dd`（例：`2026-12-31`）。
+  - `enum`：`--options` に設定した選択肢のどれか（大文字と小文字を区別する）。
+  - `text`：制限なし。
+- `attr edit` で型や選択肢を変えても、メールに設定済みの値は変換も検査もしない。
 - `attr remove` は、その属性をビューの条件（`attr:<id>`）から参照しているビューが1つでもあると**削除を拒否**し、該当ビュー名をエラーに含めて返す。先にビューの条件を変更するか、ビューを削除してから実行する。
 - 参照が無い属性を削除した場合は、その属性の全メール値も連動して削除される。
 - 属性に種別の区分は無い（すべて同じ拡張属性として扱う）。2026-07-30 に導入した由来区分 `origin` は 2026-07-31 に廃止し、`attr list` の JSON からも除いた。

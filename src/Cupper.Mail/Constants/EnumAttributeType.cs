@@ -11,7 +11,7 @@ namespace Cupper.Mail.Constants
 		Int,
 		/// <summary>選択肢（<c>options</c> に候補を保持）。比較は完全一致。</summary>
 		Enum,
-		/// <summary>真偽（'1'/'0'）。</summary>
+		/// <summary>真偽（<c>true</c>/<c>false</c>。以前の <c>1</c>/<c>0</c> も同じ値として比較する）。</summary>
 		Bool,
 		/// <summary>日付（ISO 文字列 yyyy-MM-dd。辞書順＝時系列順で比較）。</summary>
 		Date,

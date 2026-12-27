@@ -443,7 +443,15 @@ namespace Cupper.App
 			var attrId = L(args, "attr");
 			if (mailId == null || attrId == null)
 				return PipeResponse.Failure("メールID（位置 or --mail）と --attr が必要です（例: cupper attr set 5 --attr 2 --value 1）。");
-			var value = S(args, "value") ?? string.Empty;
+			var attr = (await App.GetMailAttributesAsync()).FirstOrDefault(a => a.ID == attrId.Value);
+			if (attr == null) return PipeResponse.Failure($"属性が見つかりません (ID={attrId})。");
+			var error = MailAttributeValidator.NormalizeValue(attr, S(args, "value"), out var value);
+			if (error != null) return PipeResponse.Failure(error);
+			using (var conn = MailDbConnection.OpenConnection())
+			{
+				if (mailId.Value is < 1 or > int.MaxValue || await App.GetMailByIdAsync(conn, (int)mailId.Value) == null)
+					return PipeResponse.Failure($"メールが見つかりません (ID={mailId})。");
+			}
 			var ok = await App.SetMailAttributeValueAsync(mailId.Value, attrId.Value, value);
 			return ok ? PipeResponse.Success(new { mailId = mailId.Value, attributeId = attrId.Value, value })
 					  : PipeResponse.Failure("属性値の設定に失敗しました。");
@@ -453,10 +461,13 @@ namespace Cupper.App
 		{
 			var name = S(args, "name");
 			if (string.IsNullOrWhiteSpace(name)) return PipeResponse.Failure("--name が必要です。");
+			var error = MailAttributeValidator.NormalizeType(S(args, "type") ?? AttributeTypeNames.Text, out var type)
+				?? MailAttributeValidator.NormalizeName(name, await App.GetMailAttributesAsync(), 0, out name);
+			if (error != null) return PipeResponse.Failure(error);
 			var dto = new MailAttributeDTO
 			{
 				Name = name,
-				Type = S(args, "type") ?? AttributeTypeNames.Text,
+				Type = type,
 				Options = S(args, "options") ?? string.Empty,
 				CreatedAtTick = DateTime.UtcNow.Ticks,
 			};
@@ -471,10 +482,16 @@ namespace Cupper.App
 			var all = await App.GetMailAttributesAsync();
 			var cur = all.FirstOrDefault(a => a.ID == id.Value);
 			if (cur == null) return PipeResponse.Failure($"属性が見つかりません (ID={id})。");
+			// 指定した項目だけを検証する（検証がなかった頃に登録された定義も、ほかの項目は直せるように）。
+			string name = cur.Name, type = cur.Type;
+			string? error = null;
+			if (S(args, "type") is { } newType) error = MailAttributeValidator.NormalizeType(newType, out type);
+			if (error == null && S(args, "name") is { } newName) error = MailAttributeValidator.NormalizeName(newName, all, cur.ID, out name);
+			if (error != null) return PipeResponse.Failure(error);
 			var dto = cur with
 			{
-				Name = S(args, "name") ?? cur.Name,
-				Type = S(args, "type") ?? cur.Type,
+				Name = name,
+				Type = type,
 				Options = S(args, "options") ?? cur.Options,
 			};
 			var ok = await App.UpdateMailAttributeAsync(dto);
@@ -488,6 +505,8 @@ namespace Cupper.App
 			if (id == null) return PipeResponse.Failure("属性IDが必要です（例: cupper attr remove 2 -y）。");
 			if (!Flag(args, "yes"))
 				return PipeResponse.Failure("属性定義と全メールの値を削除します。確認のため --yes（-y）を付けてください。");
+			if ((await App.GetMailAttributesAsync()).All(a => a.ID != id.Value))
+				return PipeResponse.Failure($"属性が見つかりません (ID={id})。");
 			// ビューの条件から参照されている属性は削除できない（参照整合性）。
 			// これは想定内の入力拒否なので、例外を捕まえるのではなく結果型で受けて理由をそのまま返す
 			// （旧実装の catch (InvalidOperationException) は「プロセッサは停止しています」等の

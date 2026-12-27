@@ -20,7 +20,7 @@ namespace Cupper.Data.Tests
 		{
 			"accounts", "account_options", "allowed_domains", "mails",
 			"folders", "folder_rules", "mail_attributes", "mail_attribute_values",
-			"mail_fields", "attachments", "sync_logs",
+			"mail_fields", "attachments", "sync_logs", "purged_mails",
 		};
 
 		private readonly string _root;

@@ -10,7 +10,7 @@ namespace Cupper.Mail.Services
 	/// ビューフォルダ条件の DSL を <see cref="FolderRuleDTO"/> 列へ変換するパーサ。
 	/// 構文: <c>field op [value]</c> を <c>AND</c> / <c>OR</c> で連結する。
 	/// 例: <c>is_read=false AND from contains "@example.com"</c>。
-	/// 値は raw TEXT として格納し、型解釈（bool/date/数値）は <see cref="ViewFolderQueryBuilder"/> に委ねる。
+	/// 値は raw TEXT として格納し、型に合うかどうかは <see cref="ViewFolderValidator"/> が保存前に検査する。
 	/// 解析失敗時は <see cref="FormatException"/> を投げる。
 	/// </summary>
 	public static class FolderRuleParser
@@ -64,6 +64,8 @@ namespace Cupper.Mail.Services
 					if (ct.Kind != TokKind.Word ||
 						!(Ci(ct.Text, "AND") || Ci(ct.Text, "OR")))
 						throw Err($"AND または OR が必要です: '{ct.Text}'");
+					if (i >= tokens.Count)
+						throw Err($"'{ct.Text}' の後に条件が必要です。");
 					conj = Ci(ct.Text, "OR") ? RuleConjNames.Or : RuleConjNames.And;
 				}
 			}
