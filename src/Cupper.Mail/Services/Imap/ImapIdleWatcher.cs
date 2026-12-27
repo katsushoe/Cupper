@@ -22,18 +22,35 @@ namespace Cupper.Mail.Services.Imap
 	/// </summary>
 	public sealed class ImapIdleWatcher : CupperTask
 	{
-		// RFC 2177 の慣例（サーバ側タイムアウト・NAT/FW のコネクション維持のため、30分未満で再発行する）。
-		private static readonly TimeSpan IdleReissueInterval = TimeSpan.FromMinutes(28);
-		private static readonly TimeSpan ReconnectDelay = TimeSpan.FromSeconds(30);
+		// RFC 2177 は 30 分未満での再発行を求めるが、無通信の接続をそれより早く切るサーバや NAT/FW がある
+		// （28 分間隔では、再発行のたびに切断済みと分かり、それまで通知が届かない環境があった）。
+		internal static readonly TimeSpan DefaultReissueInterval = TimeSpan.FromMinutes(9);
+		internal static readonly TimeSpan MinReissueInterval = TimeSpan.FromMinutes(2);
+		private static readonly TimeSpan DefaultReconnectDelay = TimeSpan.FromSeconds(30);
 
 		private readonly long _accountId;
 		private readonly BaseAccountDTO _baseacc;
 		private readonly ImapAccountDTO _imapacc;
 		private readonly Action _onChanged;
+		private readonly TimeSpan _minReissueInterval;
+		private readonly TimeSpan _reconnectDelay;
+
+		/// <summary>IDLE を再発行する間隔。再発行時に切断済みと分かるたびに短くする。</summary>
+		internal TimeSpan ReissueInterval { get; private set; }
 
 		public ImapIdleWatcher(long accountId, BaseAccountDTO baseacc, ImapAccountDTO imapacc, Action onChanged)
+			: this(accountId, baseacc, imapacc, onChanged, DefaultReissueInterval, MinReissueInterval, DefaultReconnectDelay)
+		{
+		}
+
+		/// <summary>間隔を指定する（テスト用）。</summary>
+		internal ImapIdleWatcher(long accountId, BaseAccountDTO baseacc, ImapAccountDTO imapacc, Action onChanged,
+			TimeSpan reissueInterval, TimeSpan minReissueInterval, TimeSpan reconnectDelay)
 			: base($"ImapIdle[{accountId}]")
 		{
+			ReissueInterval = reissueInterval;
+			_minReissueInterval = minReissueInterval;
+			_reconnectDelay = reconnectDelay;
 			_accountId = accountId;
 			_baseacc = baseacc;
 			_imapacc = imapacc;
@@ -70,7 +87,7 @@ namespace Cupper.Mail.Services.Imap
 				catch (Exception ex)
 				{
 					OnFailure("ImapIdle", ex);
-					try { await Task.Delay(ReconnectDelay, StopToken).ConfigureAwait(false); }
+					try { await Task.Delay(_reconnectDelay, StopToken).ConfigureAwait(false); }
 					catch (OperationCanceledException) { break; }
 					// ループ先頭へ戻って再接続する（ポーリングは並行して効き続けるため致命化しない）。
 				}
@@ -107,8 +124,17 @@ namespace Cupper.Mail.Services.Imap
 				while (!StopToken.IsCancellationRequested)
 				{
 					using var doneCts = CancellationTokenSource.CreateLinkedTokenSource(StopToken);
-					doneCts.CancelAfter(IdleReissueInterval);
-					await client.IdleAsync(doneCts.Token, StopToken).ConfigureAwait(false);
+					doneCts.CancelAfter(ReissueInterval);
+					try
+					{
+						await client.IdleAsync(doneCts.Token, StopToken).ConfigureAwait(false);
+					}
+					catch (Exception) when (doneCts.IsCancellationRequested && !StopToken.IsCancellationRequested)
+					{
+						// 待っている間に無通信で切られていた。次の接続ではもっと早く再発行する。
+						ShortenReissueInterval();
+						throw;
+					}
 				}
 			}
 			finally
@@ -118,6 +144,14 @@ namespace Cupper.Mail.Services.Imap
 				try { if (client.IsConnected) await client.DisconnectAsync(quit: true, StopToken).ConfigureAwait(false); }
 				catch (Exception ex) { CpLog.Warn($"[IMAP4] IDLE 監視の切断に失敗しました(acct={_accountId}): {ex.Message}"); }
 			}
+		}
+
+		private void ShortenReissueInterval()
+		{
+			if (ReissueInterval <= _minReissueInterval) return;
+			var half = ReissueInterval / 2;
+			ReissueInterval = half < _minReissueInterval ? _minReissueInterval : half;
+			CpLog.Warn($"[IMAP4] IDLE の待機中に切断されていたため、再発行の間隔を {ReissueInterval.TotalSeconds:0} 秒に短縮します(acct={_accountId})。");
 		}
 	}
 }

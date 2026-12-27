@@ -156,6 +156,9 @@ namespace Cupper.Data.Tests
 
 		public FakeImapServer(int count) : base(count) { }
 
+		/// <summary>IDLE に対応する（待機の終わりの DONE も <see cref="FakeMailServer.Commands"/> に残る）。</summary>
+		public bool SupportsIdle { get; set; }
+
 		private static IEnumerable<int> Set(string s) => s.Split(',').SelectMany(r =>
 		{
 			var e = r.Split(':');
@@ -165,7 +168,7 @@ namespace Cupper.Data.Tests
 
 		protected override async Task SessionAsync(StreamReader reader, StreamWriter writer, Func<string, bool> received)
 		{
-			const string Caps = "CAPABILITY IMAP4rev1 UIDPLUS SPECIAL-USE";
+			string Caps = "CAPABILITY IMAP4rev1 UIDPLUS SPECIAL-USE" + (SupportsIdle ? " IDLE" : "");
 			await writer.WriteLineAsync($"* OK [{Caps}] ready");
 			string? line;
 			while ((line = await reader.ReadLineAsync()) != null)
@@ -198,6 +201,11 @@ namespace Cupper.Data.Tests
 							int seq = Mails.Keys.ToList().IndexOf(k) + 1;
 							if (Mails.Remove(k)) await writer.WriteLineAsync($"* {seq} EXPUNGE");
 						}
+						break;
+					case "IDLE":
+						await writer.WriteLineAsync("+ idling");
+						var done = await reader.ReadLineAsync();
+						if (done == null || received(done)) return;
 						break;
 					case "LOGOUT": await writer.WriteAsync($"* BYE\r\n{tag} OK\r\n"); return;
 				}
