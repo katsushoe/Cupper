@@ -5,7 +5,7 @@ namespace CupperCommand
 	/// <summary>
 	/// コマンドごとに受け付けるオプションの一覧と、その検査。
 	/// 打ち間違えたオプションを無視すると、<c>send newmail --dryrun</c> が実際に送信されるなど、
-	/// 意図と違う操作になる。CupperStorm へ送る前（標準入力を読む前）に拒否する。
+	/// 意図と違う操作になる。値の書き忘れも同じ。CupperStorm へ送る前（標準入力を読む前）に拒否する。
 	/// </summary>
 	internal static class CommandOptions
 	{
@@ -81,7 +81,9 @@ namespace CupperCommand
 		};
 
 		/// <summary>受け付けられない引数があれば、その理由を返す。問題がなければ null。</summary>
-		public static string? Check(PipeRequest request)
+		/// <param name="request">引数を変換した要求。</param>
+		/// <param name="withoutValue">値を付けずに指定されたオプションの名前。</param>
+		public static string? Check(PipeRequest request, IReadOnlyCollection<string> withoutValue)
 		{
 			if (request.Args == null || !Specs.TryGetValue(request.Cmd, out var spec)) return null;
 
@@ -100,6 +102,12 @@ namespace CupperCommand
 				else if (!spec.Values.Contains(key))
 				{
 					return $"未対応のオプションです: --{key}（{Usage(request.Cmd, spec)}）";
+				}
+				else if (withoutValue.Contains(key) && !(request.Cmd == "newmail.body" && key == "text"))
+				{
+					// そのまま送ると "true" が値になる（件名が「true」のメールなど）。
+					// newmail body --text だけは、値を省くと本文を標準入力から読む。
+					return $"--{key} の値を指定してください。";
 				}
 			}
 			return null;
