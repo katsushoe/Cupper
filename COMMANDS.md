@@ -215,9 +215,17 @@ AI が自己検証する際の正コマンドと、`cupper` CLI / 運用コマ�
 | `cupper attr add --name <n> [--type int\|decimal\|bool\|date\|text\|enum] [--options a,b,c]` | 属性定義の追加（`--type` の既定は `text`） |
 | `cupper attr edit <id> [--name <n>] [--type <型>] [--options a,b,c]` | 指定した項目だけを変更 |
 | `cupper attr remove <id> -y` | 削除 |
-| `cupper attr set <mail-id> --attr <id> --value <v>` | メールに属性値を付与（`--value` を省くと空の値を設定） |
+| `cupper attr set <mail-id> --attr <id> --value <v>` | メールに属性値を付与（`--value` を省くか空にすると未設定に戻す） |
 | `cupper attr get <mail-id>` | メールの属性値をすべて取得 |
 
+- 次の指定は保存せずにエラーにする：未知の型、ほかの属性と同じ名前（前後の空白は除いて比べる）、属性の型に合わない値、存在しない属性・メールの ID。
+- `attr set` の値の形式：
+  - `int`：整数。`decimal`：数値（桁区切りは不可）。
+  - `bool`：`true` / `false`。`1` `yes` `on` `y` `t` は `true`、`0` `no` `off` `n` `f` は `false` として保存する。ビューの条件では `1` と `true`、`0` と `false` を同じ値として比べる。
+  - `date`：`yyyy-MM-dd`（例：`2026-12-31`）。
+  - `enum`：`--options` に設定した選択肢のどれか（大文字と小文字を区別する）。
+  - `text`：制限なし。
+- `attr edit` で型や選択肢を変えても、メールに設定済みの値は変換も検査もしない。
 - `attr remove` は、その属性をビューの条件（`attr:<id>`）から参照しているビューが1つでもあると**削除を拒否**し、該当ビュー名をエラーに含めて返す。先にビューの条件を変更するか、ビューを削除してから実行する。
 - 参照が無い属性を削除した場合は、その属性の全メール値も連動して削除される。
 - 属性に種別の区分は無い（すべて同じ拡張属性として扱う）。2026-07-30 に導入した由来区分 `origin` は 2026-07-31 に廃止し、`attr list` の JSON からも除いた。

@@ -75,9 +75,15 @@ namespace Cupper.Mail.Services
 				if (rule.Operator == RuleOperatorNames.IsEmpty)
 					return $@"NOT EXISTS(SELECT 1 FROM ""mail_attribute_values"" v WHERE v.""mail_id"" = m.""ID"" AND v.""attribute_id"" = {attrId})";
 
-				var valuePred = AttributeTypeNames.IsNumeric(type)
-					? BuildNumericPredicate(@"CAST(v.""value"" AS REAL)", rule.Operator, rule.Value, bag)
-					: BuildTextPredicate(@"v.""value""", rule.Operator, rule.Value, bag);
+				var valuePred = type switch
+				{
+					EnumAttributeType.Int or EnumAttributeType.Decimal
+						=> BuildNumericPredicate(@"CAST(v.""value"" AS REAL)", rule.Operator, rule.Value, bag),
+					// 保存値・条件とも true と 1 が混在し得るため、真偽へそろえて比較する（語は ParseBool と同じ）。
+					EnumAttributeType.Bool
+						=> BuildBoolColumnPredicate(@"(LOWER(TRIM(v.""value"")) IN ('1','true','yes','on','y','t'))", rule.Operator, rule.Value, bag),
+					_ => BuildTextPredicate(@"v.""value""", rule.Operator, rule.Value, bag),
+				};
 
 				return $@"EXISTS(SELECT 1 FROM ""mail_attribute_values"" v WHERE v.""mail_id"" = m.""ID"" AND v.""attribute_id"" = {attrId} AND {valuePred})";
 			}
