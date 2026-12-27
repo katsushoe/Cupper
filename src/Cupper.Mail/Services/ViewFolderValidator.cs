@@ -26,7 +26,7 @@ namespace Cupper.Mail.Services
 
 		/// <summary>
 		/// 保存前の条件をまとめて検証する。存在しない属性の参照（<see cref="DetectUnknownAttribute"/>）→
-		/// 値未入力（<see cref="DetectMissingValue"/>）→ 継承条件との矛盾（<see cref="DetectContradiction"/>）の
+		/// 値未入力（<see cref="DetectMissingValue"/>）→ 読み取れない値（<see cref="DetectInvalidValue"/>）→ 継承条件との矛盾（<see cref="DetectContradiction"/>）の
 		/// 順に見て、最初のエラーを返す。すべて問題なければ null。
 		/// 順序を固定するのは、値が空・属性が無い状態のまま矛盾判定へ進むと分かりにくいメッセージになるため。
 		/// </summary>
@@ -37,6 +37,7 @@ namespace Cupper.Mail.Services
 			IReadOnlyDictionary<long, string>? attrTypes = null)
 			=> DetectUnknownAttribute(own, attrTypes)
 			   ?? DetectMissingValue(own, attrTypes)
+			   ?? DetectInvalidValue(own, attrTypes)
 			   ?? DetectContradiction(inherited, own, attrTypes);
 
 		/// <summary>
@@ -83,6 +84,64 @@ namespace Cupper.Mail.Services
 			}
 			return null;
 		}
+
+		/// <summary>
+		/// 真偽・日付・数値として読み取れない値の条件があればエラーを返す。無ければ null。
+		/// 読み取れない値は、日付と数値では常に0件、真偽では false と同じ扱いになり、原因が見えないため保存させない。
+		/// 読み取れるかどうかは、検索時（<see cref="ViewFolderQueryBuilder"/>）と同じ規則で判定する。
+		/// </summary>
+		public static RuleError? DetectInvalidValue(IReadOnlyList<FolderRuleDTO> rules, IReadOnlyDictionary<long, string>? attrTypes = null)
+		{
+			if (rules == null) return null;
+			for (int i = 0; i < rules.Count; i++)
+			{
+				var r = rules[i];
+				var field = r.Field ?? string.Empty;
+				var op = r.Operator ?? string.Empty;
+				if (op == RuleOperatorNames.IsEmpty) continue;
+
+				Func<string, bool> canRead;
+				string expected;
+				switch (ResolveType(field, attrTypes))
+				{
+					case VType.Bool:
+						if (ViewFolderQueryBuilder.TryParseBool(r.Value, out _)) continue;
+						return InvalidValue(r, i, "true か false", attrTypes);
+					case VType.Numeric:
+						canRead = v => ViewFolderQueryBuilder.TryNum(v, out _);
+						expected = "数値";
+						break;
+					case VType.Date when RuleFieldNames.TryParseAttribute(field, out _):
+						// 日付の属性は yyyy-MM-dd の文字列として比較する。部分一致には日付の一部（2026-12 など）も指定できる。
+						if (op is RuleOperatorNames.Contains or RuleOperatorNames.StartsWith or RuleOperatorNames.EndsWith) continue;
+						canRead = MailAttributeValidator.IsDate;
+						expected = "yyyy-MM-dd の形の日付";
+						break;
+					case VType.Date:
+						canRead = v => ViewFolderQueryBuilder.TryDateRangeTicks(v, out _, out _);
+						expected = "日付（例: 2026-12-31）";
+						break;
+					default:
+						continue;
+				}
+
+				var value = r.Value ?? string.Empty;
+				if (op == RuleOperatorNames.Between)
+				{
+					var (lo, hi) = SplitPair(value);
+					if (value.Count(c => c == ',') > 1 || !canRead(lo) || !canRead(hi))
+						return InvalidValue(r, i, expected + "を「下限,上限」の形", attrTypes);
+				}
+				else if (!canRead(value))
+				{
+					return InvalidValue(r, i, expected, attrTypes);
+				}
+			}
+			return null;
+		}
+
+		private static RuleError InvalidValue(FolderRuleDTO rule, int index, string expected, IReadOnlyDictionary<long, string>? attrTypes)
+			=> new(Header(rule, attrTypes) + $"「{FieldLabel(rule.Field)}」の値「{rule.Value}」を読み取れません。{expected}で指定してください。", index);
 
 		/// <summary>
 		/// 矛盾（論理的排他）を検出したら日本語メッセージを返す。無ければ null。

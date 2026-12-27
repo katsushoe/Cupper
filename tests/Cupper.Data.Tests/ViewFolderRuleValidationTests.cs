@@ -243,6 +243,73 @@ VALUES (@f, @fi, @o, @v, @c, @s);";
 
 		// ───────── 検証の合成（値未入力を矛盾より先に返す） ─────────
 
+		private static readonly Dictionary<long, string> ValueTypes = new()
+		{
+			[1] = "int", [2] = "decimal", [3] = "bool", [4] = "date", [5] = "text", [6] = "enum",
+		};
+
+		private static ViewFolderValidator.RuleError? ValidateOne(string field, string op, string value)
+			=> ViewFolderValidator.Validate(Array.Empty<FolderRuleDTO>(),
+				new[] { new FolderRuleDTO { Field = field, Operator = op, Value = value } }, ValueTypes);
+
+		[Theory]
+		[InlineData("date", ">", "abc")]
+		[InlineData("date", "=", "2026-02-30")]
+		[InlineData("date", "between", "2026-01-01,abc")]
+		[InlineData("date", "between", "2026-01-01,")]
+		[InlineData("date", "between", "2026-01-01,2026-02-01,2026-03-01")]
+		[InlineData("is_read", "=", "maybe")]
+		[InlineData("is_starred", "!=", "2")]
+		[InlineData("has_attachment", "=", "")]
+		[InlineData("replied", "=", "はい")]
+		[InlineData("attr:1", ">", "abc")]
+		[InlineData("attr:2", "=", "NaN")]
+		[InlineData("attr:1", "between", "1,2,3")]
+		[InlineData("attr:3", "=", "maybe")]
+		[InlineData("attr:4", "=", "2026/12/27")]
+		[InlineData("attr:4", "between", "2026-01-01,abc")]
+		public void Validate_WhenValueCannotBeRead_ReportsRule(string field, string op, string value)
+		{
+			var error = ValidateOne(field, op, value);
+
+			error.Should().NotBeNull();
+			error!.OwnIndex.Should().Be(0);
+			error.Message.Should().Contain("読み取れません");
+		}
+
+		[Theory]
+		[InlineData("date", ">", "2026-12-27")]
+		[InlineData("date", "=", "2026/12/27")]
+		[InlineData("date", ">=", "2026-12-27 10:30")]
+		[InlineData("date", "between", "2026-01-01, 2026-12-31")]
+		[InlineData("date", "between", "2026-01-01")]
+		[InlineData("date", "is_empty", "")]
+		[InlineData("is_read", "=", "false")]
+		[InlineData("is_read", "=", "0")]
+		[InlineData("is_starred", "=", "Yes")]
+		[InlineData("attr:1", ">=", "-5")]
+		[InlineData("attr:2", "between", "0.5,1.5")]
+		[InlineData("attr:3", "=", "off")]
+		[InlineData("attr:4", "between", "2026-01-01,2026-12-31")]
+		[InlineData("attr:4", "starts_with", "2026-12")]
+		[InlineData("attr:4", "is_empty", "")]
+		[InlineData("attr:5", "=", "maybe")]
+		[InlineData("attr:6", "=", "A")]
+		[InlineData("subject", "=", "abc")]
+		public void Validate_WhenValueCanBeRead_ReturnsNull(string field, string op, string value)
+			=> ValidateOne(field, op, value).Should().BeNull();
+
+		[Theory]
+		[InlineData("is_read=false AND")]
+		[InlineData("is_read=false or")]
+		[InlineData("is_read=false AND subject is_empty OR ")]
+		public void Parse_WhenEndsWithConjunction_IsRejected(string dsl)
+			=> FluentActions.Invoking(() => FolderRuleParser.Parse(dsl)).Should().Throw<FormatException>().WithMessage("*後に条件が必要*");
+
+		[Fact]
+		public void Parse_WhenLastValueIsQuotedConjunction_IsAccepted()
+			=> FolderRuleParser.Parse("subject = \"AND\"").Should().ContainSingle().Which.Value.Should().Be("AND");
+
 		[Fact]
 		public void Validate_ReportsMissingValueBeforeContradiction()
 		{

@@ -35,6 +35,10 @@ namespace Cupper.Mail.Services
 			return same == null ? null : $"同じ名前の属性があります: {trimmed} (ID={same.ID})。";
 		}
 
+		/// <summary>日付の属性の保存形式（<c>yyyy-MM-dd</c>。前後の空白も認めない）で書かれた、実在する日付か。</summary>
+		internal static bool IsDate(string value)
+			=> DateTime.TryParseExact(value, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _);
+
 		/// <summary>
 		/// 値を属性の型に照らし、保存形式へそろえる。空の値は「未設定に戻す」指定なので、どの型でも認める。
 		/// bool は画面と同じ <c>true</c>/<c>false</c> で保存する。
@@ -58,14 +62,14 @@ namespace Cupper.Mail.Services
 					expected = "数値で指定してください（桁区切りは使えません）";
 					break;
 				case EnumAttributeType.Date:
-					if (DateTime.TryParseExact(v, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _)) return null;
+					if (IsDate(v)) return null;
 					expected = "実在する日付を yyyy-MM-dd の形で指定してください";
 					break;
 				case EnumAttributeType.Bool:
-					switch (v.ToLowerInvariant())
+					if (ViewFolderQueryBuilder.TryParseBool(v, out var flag))
 					{
-						case "1": case "true": case "yes": case "on": case "y": case "t": normalized = "true"; return null;
-						case "0": case "false": case "no": case "off": case "n": case "f": normalized = "false"; return null;
+						normalized = flag ? "true" : "false";
+						return null;
 					}
 					expected = "true か false で指定してください";
 					break;

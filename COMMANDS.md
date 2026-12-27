@@ -202,6 +202,12 @@ AI が自己検証する際の正コマンドと、`cupper` CLI / 運用コマ�
 - 組み込みフィールド：`subject` `from` `to` `date` `is_read` `is_starred` `has_attachment` `replied`、拡張属性は `attr:<id>`。
 - 演算子：`=` `!=` `contains` `starts_with` `ends_with` `>` `<` `>=` `<=` `between` `is_empty`。
 - 複雑な条件は `@rules.json`（同じ JSON 構造）で渡す。矛盾（充足不能）・値未入力は保存時にエラー（`view create` / `view edit` の両方で、祖先ビューの条件を継承したうえで検査する）。
+- フィールドの型として読み取れない値と、末尾に残った `AND`/`OR` は保存時にエラーにする（`@rules.json` の値も同じ）。
+  - 真偽（`is_read` `is_starred` `has_attachment` `replied` と `bool` の属性）：`true` / `false`（`1` `yes` `on` `y` `t` と `0` `no` `off` `n` `f` も可）。
+  - 日付：`date` は `2026-12-31`、`"2026-12-31 10:30"` など。`date` 型の属性は `yyyy-MM-dd` だけ（`contains` `starts_with` `ends_with` では `2026-12` のような一部も可）。
+  - 数値：`int` と `decimal` の属性。
+  - `between` は `下限,上限` の2つを指定する（例：`date between 2026-01-01,2026-12-31`）。1つだけ書くと、下限と上限に同じ値を使う。
+  - `enum` の属性の値が選択肢にあるかどうかは検査しない。
 - `@rules.json` の `field` と `operator` は DSL と同じ規則で検証・正規化する。未知のフィールド・演算子はエラー、`attr:01` のような表記ゆれは `attr:1` へ正規化して保存する。
 - 各ビューの**先頭条件の `conj` は保存時に `AND` へ正規化**する。先頭条件は「直前の条件との結合」を持たず、祖先ビューの条件とは必ず `AND` で合成するため（`OR` を保存できると `(祖先) OR (自身)` になり、上記「祖先条件を AND 合成」に反する）。2件目以降の `OR` は指定どおり保持する。
 - 矛盾の検査は、条件列を `OR` で分割した単位（`AND` だけで連結された並び）ごとに行い、**すべての単位が充足不能なときだけ**エラーにする。`OR` はどれか1つ成立すれば足りるため（例：`subject="a" OR subject="b"` はエラーにならない）。

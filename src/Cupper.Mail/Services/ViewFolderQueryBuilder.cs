@@ -243,24 +243,25 @@ namespace Cupper.Mail.Services
 			return $"{col} {sqlOp} {bag.Add(flag)}";
 		}
 
-		private static bool ParseBool(string? value)
+		private static bool ParseBool(string? value) => TryParseBool(value, out var flag) && flag;
+
+		/// <summary>真偽を表す語（1/true/yes/on/y/t と 0/false/no/off/n/f。大文字小文字と前後の空白は区別しない）を読み取る。</summary>
+		internal static bool TryParseBool(string? value, out bool flag)
 		{
-			if (string.IsNullOrWhiteSpace(value)) return false;
-			return value.Trim().ToLowerInvariant() switch
-			{
-				"1" or "true" or "yes" or "on" or "y" or "t" => true,
-				_ => false,
-			};
+			var v = (value ?? string.Empty).Trim().ToLowerInvariant();
+			flag = v is "1" or "true" or "yes" or "on" or "y" or "t";
+			return flag || v is "0" or "false" or "no" or "off" or "n" or "f";
 		}
 
-		private static bool TryNum(string? s, out double value)
-			=> double.TryParse((s ?? string.Empty).Trim(), NumberStyles.Any, CultureInfo.InvariantCulture, out value);
+		internal static bool TryNum(string? s, out double value)
+			=> double.TryParse((s ?? string.Empty).Trim(), NumberStyles.Any, CultureInfo.InvariantCulture, out value)
+			   && double.IsFinite(value);
 
 		/// <summary>
 		/// 値をローカル日付/日時として解釈し、UTC tick の半開区間 [start, endEx) を返す。
 		/// 時刻指定なし（0:00）は1日分、時刻指定ありは1秒分の区間とする。
 		/// </summary>
-		private static bool TryDateRangeTicks(string? s, out long startTicks, out long endTicksExclusive)
+		internal static bool TryDateRangeTicks(string? s, out long startTicks, out long endTicksExclusive)
 		{
 			startTicks = 0;
 			endTicksExclusive = 0;
