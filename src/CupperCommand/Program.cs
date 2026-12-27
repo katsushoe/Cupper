@@ -56,6 +56,14 @@ namespace CupperCommand
 
 			var cmd = args[0].Trim().ToLowerInvariant();
 
+			// 打ち間違えたオプションを無視して実行しないよう、何かを始める前に拒否する。
+			var request = BuildDataRequest(cmd, args);
+			if (CommandOptions.Check(request) is { } reason)
+			{
+				Console.Error.WriteLine($"NG: {reason}");
+				return 1;
+			}
+
 			// 操作対象の CupperStorm を決める（パイプ名は配置先ごとに異なる）
 			StormInstallation.SelectRoot();
 
@@ -105,7 +113,6 @@ namespace CupperCommand
 
 			// データコマンドは CupperStorm（単一バックエンド＝DB所有・単一ライタ）へ取り次ぐ。
 			// CupperStorm が起動していなければエラー。
-			var request = BuildDataRequest(cmd, args);
 			if (DataGroups.Contains(cmd) || cmd == "search")
 			{
 				PreprocessArgs(request); // stdin 読み込み・ファイルパス絶対化（サービスは別プロセス/別 cwd）
