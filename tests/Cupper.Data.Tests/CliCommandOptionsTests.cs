@@ -126,6 +126,50 @@ public class CliCommandOptionsTests
 		Check(commandLine).Should().BeNull();
 	}
 
+	[Theory]
+	[InlineData("send --account 1 --to a@example.com --subject --body b", "--subject")]
+	[InlineData("send --account 1 --to a@example.com --subject s --body", "--body")]
+	[InlineData("send --account 1 --to a@example.com --subject s --body -y", "--body")]
+	[InlineData("send --account 1 --to a@example.com --cc --subject s --body b", "--cc")]
+	[InlineData("send --account 1 --to a@example.com --subject s --body-file --dry-run", "--body-file")]
+	[InlineData("send --account 1 --to a@example.com --subject s --subject --body b", "--subject")]
+	[InlineData("send --account 1 --eml", "--eml")]
+	[InlineData("mail list --account 1 --folder", "--folder")]
+	[InlineData("mail list --account 1 --limit --offset 5", "--limit")]
+	[InlineData("search a --account", "--account")]
+	[InlineData("receive --account", "--account")]
+	[InlineData("newmail init --account -y", "--account")]
+	[InlineData("newmail body --file", "--file")]
+	[InlineData("newmail attach --remove", "--remove")]
+	[InlineData("view create --account 1 --name --rule is_read=false", "--name")]
+	[InlineData("view create --account 1 --name n --parent --rule is_read=false", "--parent")]
+	[InlineData("attr set 5 --attr 1 --value", "--value")]
+	[InlineData("attr edit 1 --name", "--name")]
+	[InlineData("key export --out", "--out")]
+	public void Check_WhenValueIsMissing_ReturnsReason(string commandLine, string option)
+	{
+		Check(commandLine).Should().Be($"{option} の値を指定してください。");
+	}
+
+	[Theory]
+	[InlineData("send --account 1 --to a@example.com --subject true --body true")]
+	[InlineData("attr set 5 --attr 1 --value true")]
+	[InlineData("newmail body --text")]
+	[InlineData("newmail body --html --text")]
+	public void Check_WhenTrueIsWritten_OrTextComesFromStandardInput_ReturnsNull(string commandLine)
+	{
+		Check(commandLine).Should().BeNull();
+	}
+
+	[Fact]
+	public void Check_WhenValueIsEmptyString_ReturnsNull()
+	{
+		string[] tokens = ["attr", "set", "5", "--attr", "1", "--value", ""];
+		var withoutValue = new List<string>();
+
+		CommandOptions.Check(Program.BuildDataRequest(tokens[0], tokens, withoutValue), withoutValue).Should().BeNull();
+	}
+
 	[Fact]
 	public void Check_WhenOptionIsUnknown_ListsSupportedOptions()
 	{
@@ -135,6 +179,7 @@ public class CliCommandOptionsTests
 	private static string? Check(string commandLine)
 	{
 		var tokens = commandLine.Split(' ');
-		return CommandOptions.Check(Program.BuildDataRequest(tokens[0], tokens));
+		var withoutValue = new List<string>();
+		return CommandOptions.Check(Program.BuildDataRequest(tokens[0], tokens, withoutValue), withoutValue);
 	}
 }

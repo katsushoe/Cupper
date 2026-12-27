@@ -57,8 +57,9 @@ namespace CupperCommand
 			var cmd = args[0].Trim().ToLowerInvariant();
 
 			// 打ち間違えたオプションを無視して実行しないよう、何かを始める前に拒否する。
-			var request = BuildDataRequest(cmd, args);
-			if (CommandOptions.Check(request) is { } reason)
+			var withoutValue = new List<string>();
+			var request = BuildDataRequest(cmd, args, withoutValue);
+			if (CommandOptions.Check(request, withoutValue) is { } reason)
 			{
 				Console.Error.WriteLine($"NG: {reason}");
 				return 1;
@@ -421,23 +422,28 @@ namespace CupperCommand
 		///   cupper search "&lt;語&gt;"                              → Cmd="search"（位置引数 _1）
 		/// 旗（--key value）は Args[key]、位置引数は Args["_1"],["_2"]… に入る（値は文字列）。
 		/// </summary>
-		internal static PipeRequest BuildDataRequest(string group, string[] args)
+		/// <param name="group">コマンドの群（小文字）。</param>
+		/// <param name="args">群を含むすべての引数。</param>
+		/// <param name="withoutValue">
+		/// 値を付けずに指定されたオプションの名前を受け取る。Args の値は "true" になり、値として書いた "true" と区別できないため。
+		/// </param>
+		internal static PipeRequest BuildDataRequest(string group, string[] args, ICollection<string>? withoutValue = null)
 		{
 			if (group == "search")
-				return new PipeRequest { Cmd = "search", Args = ParseArgs(args.Skip(1)) };
+				return new PipeRequest { Cmd = "search", Args = ParseArgs(args.Skip(1), withoutValue) };
 
 			if (DataGroups.Contains(group) && args.Length >= 2 && !args[1].StartsWith("-"))
 			{
 				var verb = args[1].Trim().ToLowerInvariant();
-				return new PipeRequest { Cmd = $"{group}.{verb}", Args = ParseArgs(args.Skip(2)) };
+				return new PipeRequest { Cmd = $"{group}.{verb}", Args = ParseArgs(args.Skip(2), withoutValue) };
 			}
 
 			// フォールバック（未知の群・動作なし）
-			return new PipeRequest { Cmd = group, Args = ParseArgs(args.Skip(1)) };
+			return new PipeRequest { Cmd = group, Args = ParseArgs(args.Skip(1), withoutValue) };
 		}
 
 		/// <summary>トークン列を Args 辞書へ。--key value は名前付き、それ以外は _1,_2… の位置引数。</summary>
-		private static Dictionary<string, object>? ParseArgs(IEnumerable<string> tokens)
+		private static Dictionary<string, object>? ParseArgs(IEnumerable<string> tokens, ICollection<string>? withoutValue)
 		{
 			var list = tokens.ToList();
 			var dict = new Dictionary<string, object>();
@@ -454,7 +460,10 @@ namespace CupperCommand
 					else if (HasValue(i))
 						dict[key] = list[++i];
 					else
+					{
 						dict[key] = "true";
+						withoutValue?.Add(key);
+					}
 				}
 				else if (t == "-y")
 				{
