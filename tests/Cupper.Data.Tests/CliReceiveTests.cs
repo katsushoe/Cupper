@@ -299,6 +299,50 @@ namespace Cupper.Data.Tests
 			Query("SELECT pop3_uid FROM mails WHERE body_fetched = 1").Should().Equal("INBOX:7:1");
 		}
 
+		// ───────── 完全削除したメールを再び取り込まない ─────────
+
+		private static async Task PurgeAsync(string mailId)
+			=> Data(await CliData.HandleAsync("mail.delete", new Dictionary<string, object> { ["id"] = mailId, ["hard"] = "true", ["yes"] = "true" }));
+
+		[Theory]
+		[InlineData(EnumAccountType.POP3)]
+		[InlineData(EnumAccountType.IMAP)]
+		public async Task PurgedMail_IsNotReceivedAgain_WhileNewMailStillArrives(EnumAccountType type)
+		{
+			using FakeMailServer server = type == EnumAccountType.POP3 ? new FakePop3Server(2) : new FakeImapServer(2);
+			var id = await AddAccountAsync(type, server);
+			Data(await RunAsync(("account", id)));
+			var before = Query("SELECT pop3_uid FROM mails ORDER BY ID");
+			await PurgeAsync(Query("SELECT ID FROM mails ORDER BY ID")[0]);
+
+			Data(await RunAsync(("account", id))).GetProperty("received").GetInt32().Should().Be(0);
+			Query("SELECT pop3_uid FROM mails ORDER BY ID").Should().Equal(before.Skip(1));
+
+			server.Mails[9] = server.Mails[2].Replace("m2", "m9");
+			Data(await RunAsync(("account", id))).GetProperty("received").GetInt32().Should().BeGreaterThan(0);
+			Query("SELECT pop3_uid FROM mails").Should().NotContain(before[0]);
+		}
+
+		[Fact]
+		public async Task PurgedMail_IsStillDeletedFromServer_BySavingOption()
+		{
+			using var server = new FakePop3Server(2);
+			var id = await AddAccountAsync(EnumAccountType.POP3, server);
+			Data(await RunAsync(("account", id)));
+			await PurgeAsync(Query("SELECT ID FROM mails WHERE pop3_uid = 'U1'")[0]);
+			using (var conn = new OpenedConnection(new SqliteConnection(MailDbConnection.ConnectionString)))
+				await new DbAccountOptionsService(_provider).InsertAsync(conn, new AccountOptionsDTO
+				{
+					AccountId = long.Parse(id), SavingOption = (int)EnumSavingOption.NoSave,
+				});
+
+			Data(await RunAsync(("account", id)));
+
+			server.Mails.Should().BeEmpty("完全削除したメールも、保存設定に従ってサーバーから消える");
+			Query("SELECT pop3_uid FROM mails").Should().Equal("U2");
+			Query("SELECT COUNT(*) FROM attachments WHERE mail_id = 0").Should().Equal("0");
+		}
+
 		[Theory]
 		[InlineData(null, null, "どちらか一方")]
 		[InlineData("1", "true", "どちらか一方")]

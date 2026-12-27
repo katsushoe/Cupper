@@ -188,6 +188,11 @@ namespace Cupper.Data.Tests
 						await writer.WriteAsync($"* {Mails.Count} EXISTS\r\n* 0 RECENT\r\n* FLAGS (\\Seen \\Deleted)\r\n* OK [PERMANENTFLAGS (\\Seen \\Deleted)] ok\r\n* OK [UIDVALIDITY 7] ok\r\n* OK [UIDNEXT 9999] ok\r\n");
 						await writer.WriteLineAsync($"{tag} OK [{(cmd == "SELECT" ? "READ-WRITE" : "READ-ONLY")}] done"); continue;
 					case "UID SEARCH": await writer.WriteLineAsync("* SEARCH" + string.Concat(Mails.Keys.Select(k => " " + k))); break;
+					case "UID FETCH" when line.EndsWith("(UID FLAGS)", StringComparison.Ordinal):
+						var keys = Mails.Keys.ToList();
+						foreach (var k in Set(p[3]).Where(keys.Contains))
+							await writer.WriteLineAsync($"* {keys.IndexOf(k) + 1} FETCH (UID {k} FLAGS ())");
+						break;
 					case "UID FETCH":
 						int uid = int.Parse(p[3]);
 						bool headerOnly = line.Contains("[HEADER]");

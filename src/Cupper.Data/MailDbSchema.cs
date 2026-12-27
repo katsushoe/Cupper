@@ -849,6 +849,17 @@ CREATE TABLE IF NOT EXISTS ""sync_logs"" (
 CREATE INDEX IF NOT EXISTS ""idx_sync_logs_started""
     ON ""sync_logs"" (""started_at_tick"" DESC);
 
+-- 完全削除したメールの識別番号。サーバーに残っている同じメールを、次の受信で取り込み直さないために使う。
+-- 件名・本文・宛先は残さない。message_id は、POP3 で pop3_uid が空だったメールに限って残す。
+-- sent_date_tick は、サーバー側の保存期限の判定に使う。
+CREATE TABLE IF NOT EXISTS ""purged_mails"" (
+    ""account_id""     INTEGER NOT NULL,
+    ""pop3_uid""       TEXT    NOT NULL DEFAULT '',
+    ""message_id""     TEXT    NOT NULL DEFAULT '',
+    ""sent_date_tick"" INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY(""account_id"", ""pop3_uid"", ""message_id"")
+);
+
 -- 受信時の重複判定（message_id / account_id+pop3_uid）を高速化する
 CREATE INDEX IF NOT EXISTS ""idx_mails_message_id""
     ON ""mails"" (""message_id"");

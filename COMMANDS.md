@@ -162,7 +162,7 @@ AI が自己検証する際の正コマンドと、`cupper` CLI / 運用コマ�
 | `cupper mail read <mail-id>` / `unread <mail-id>` | 既読/未読 |
 | `cupper mail star <mail-id>` / `unstar <mail-id>` | スター付与/解除 |
 | `cupper mail delete <mail-id>` | ごみ箱へ（ソフト削除。`-y` は不要） |
-| `cupper mail delete <mail-id> --hard -y` | 完全削除（復元不可） |
+| `cupper mail delete <mail-id> --hard -y` | 完全削除（復元不可）。サーバーに同じメールが残っていても、次の受信で取り込み直さない。この判定のため、識別番号（UID。POP3 で UID がないメールは Message-ID）と送信日時だけを DB に残す |
 | `cupper mail restore <mail-id>` | ごみ箱から復元 |
 
 > ℹ️ `mail move`（フォルダ移動）は**仕様から廃止**（2026-07-26）。Cupper のフォルダはすべて「フィルタで見えるメールが決まるビュー」であり、メールを物理的に動かす操作は持たない。手動分類は属性付与（`attr set`）＋属性を条件にしたビューフォルダで行う。

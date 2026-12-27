@@ -267,6 +267,22 @@ namespace Cupper.Mail.Services.Commands.Db
 			=> _dbMail.SetSpamStatusAsync(conn, _mailId, _status, ct);
 	}
 
+	/// <summary>物理削除するメールの識別番号を残す SQL。次の受信で、サーバーに残る同じメールを取り込み直さないために使う。</summary>
+	internal static class PurgedMailSql
+	{
+		/// <summary>
+		/// <c>mails</c> の行を <c>purged_mails</c> へ写す文。末尾に対象を絞る条件を付け、メールを消す前に同じトランザクションで実行する。
+		/// サーバーに同じメールがあり得ない下書き・送信控え（UID なし）は対象にしない。
+		/// </summary>
+		public const string RecordWhere = @"
+INSERT OR IGNORE INTO purged_mails (""account_id"", ""pop3_uid"", ""message_id"", ""sent_date_tick"")
+SELECT ""account_id"", ""pop3_uid"", CASE WHEN ""pop3_uid"" = '' THEN ""message_id"" ELSE '' END, ""sent_date_tick""
+FROM mails
+WHERE (""pop3_uid"" <> ''
+       OR (""account_type"" = 'POP3' AND ""message_id"" <> '' AND ""is_sent"" = 0 AND ""is_draft"" = 0))
+  AND ";
+	}
+
 	/// <summary>
 	/// 期限切れの迷惑メール（spam_status=2）を添付ごと一括物理削除する（迷惑メールの自動削除）。
 	/// 基準日時は received_date_tick（0 なら sent_date_tick にフォールバック。スパムは Date ヘッダ詐称が
@@ -297,6 +313,9 @@ DELETE FROM attachments WHERE ""mail_id"" IN (
     WHERE ""account_type"" = @account_type AND ""account_id"" = @account_id
       AND ""spam_status"" = 2
       AND COALESCE(NULLIF(""received_date_tick"", 0), ""sent_date_tick"") < @cutoff_tick);";
+			const string recordSql = PurgedMailSql.RecordWhere + @"""account_type"" = @account_type AND ""account_id"" = @account_id
+  AND ""spam_status"" = 2
+  AND COALESCE(NULLIF(""received_date_tick"", 0), ""sent_date_tick"") < @cutoff_tick;";
 			const string deleteMailsSql = @"
 DELETE FROM mails
 WHERE ""account_type"" = @account_type AND ""account_id"" = @account_id
@@ -307,6 +326,7 @@ WHERE ""account_type"" = @account_type AND ""account_id"" = @account_id
 			try
 			{
 				await ExecAsync(conn, deleteAttachmentsSql, ct);
+				await ExecAsync(conn, recordSql, ct);
 				long deleted = await ExecAsync(conn, deleteMailsSql, ct);
 				trans.Commit();
 				return deleted;
@@ -376,7 +396,7 @@ WHERE ""account_type"" = @account_type AND ""account_id"" = @account_id
 
 	/// <summary>
 	/// メール1件を物理削除する（本体＋添付を1トランザクションで完全削除。復元不可）。
-	/// ゴミ箱からの「完全削除」で使用する。
+	/// ゴミ箱からの「完全削除」で使用する。次の受信で戻らないよう、識別番号だけを <c>purged_mails</c> に残す。
 	/// </summary>
 	public sealed class PurgeMailUnitCommand : CommandBase<OpenedConnection, bool>
 	{
@@ -398,6 +418,15 @@ WHERE ""account_type"" = @account_type AND ""account_id"" = @account_id
 			var trans = conn.BeginTransaction();
 			try
 			{
+				await using (var record = conn.CreateCommand())
+				{
+					record.CommandText = PurgedMailSql.RecordWhere + @"""ID"" = @id;";
+					var id = record.CreateParameter();
+					id.ParameterName = "@id";
+					id.Value = _mailId;
+					record.Parameters.Add(id);
+					await record.ExecuteNonQueryAsync(ct);
+				}
 				await _dbAttachment.DeleteByMailIdAsync(conn, _mailId, ct);
 				var ok = await _dbMail.DeleteAsync(conn, _mailId, ct);
 				trans.Commit();

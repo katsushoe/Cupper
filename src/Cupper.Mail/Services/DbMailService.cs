@@ -964,13 +964,19 @@ WHERE ""ID"" = @id;";
 
 		/// <summary>
 		/// 保存期限判定用の軽量メタ情報（ID・UID・送信日時tick・スター）を返す。
+		/// 完全削除したメールも、サーバーに残り続けないよう ID=0 で含める。
 		/// </summary>
 		public async Task<List<(long Id, string Uid, long SentTick, bool IsStarred)>> GetRetentionInfoAsync(OpenedConnection conn, long accountId, CancellationToken cancellationToken = default)
 		{
 			const string sql = @"
 SELECT ""ID"", ""pop3_uid"", ""sent_date_tick"", ""is_starred""
 FROM mails
-WHERE ""account_id"" = @account_id AND ""pop3_uid"" <> '';";
+WHERE ""account_id"" = @account_id AND ""pop3_uid"" <> ''
+UNION ALL
+SELECT 0, p.""pop3_uid"", p.""sent_date_tick"", 0
+FROM purged_mails p
+WHERE p.""account_id"" = @account_id AND p.""pop3_uid"" <> ''
+  AND NOT EXISTS (SELECT 1 FROM mails m WHERE m.""account_id"" = p.""account_id"" AND m.""pop3_uid"" = p.""pop3_uid"");";
 
 			var list = new List<(long, string, long, bool)>();
 
@@ -1096,15 +1102,15 @@ LIMIT @limit;";
 		}
 
 		/// <summary>
-		/// 指定アカウントで既に保存済みの POP3 UID 一覧を返す。
+		/// 指定アカウントで既に保存済みの POP3 UID 一覧を返す（完全削除したメールの UID を含む）。
 		/// （UIDL による重複受信スキップに使う）
 		/// </summary>
 		public async Task<HashSet<string>> GetExistingUidsAsync(OpenedConnection conn, long accountId, CancellationToken cancellationToken = default)
 		{
 			const string sql = @"
-SELECT ""pop3_uid""
-FROM mails
-WHERE ""account_id"" = @account_id AND ""pop3_uid"" <> '';";
+SELECT ""pop3_uid"" FROM mails WHERE ""account_id"" = @account_id AND ""pop3_uid"" <> ''
+UNION ALL
+SELECT ""pop3_uid"" FROM purged_mails WHERE ""account_id"" = @account_id AND ""pop3_uid"" <> '';";
 
 			var set = new HashSet<string>();
 
@@ -1122,16 +1128,16 @@ WHERE ""account_id"" = @account_id AND ""pop3_uid"" <> '';";
 		}
 
 		/// <summary>
-		/// 指定アカウントで既に保存済みの非空 message_id 一覧を返す。
+		/// 指定アカウントで既に保存済みの非空 message_id 一覧を返す（UID が空のまま完全削除したメールを含む）。
 		/// POP3 の空UIDL メッセージ（pop3_uid が空）を毎サイクル再受信・再保存しないよう、
 		/// 受信スキップ判定の第2キー（uid が空のとき message_id で既知判定）に使う。
 		/// </summary>
 		public async Task<HashSet<string>> GetExistingMessageIdsAsync(OpenedConnection conn, long accountId, CancellationToken cancellationToken = default)
 		{
 			const string sql = @"
-SELECT ""message_id""
-FROM mails
-WHERE ""account_id"" = @account_id AND ""message_id"" <> '';";
+SELECT ""message_id"" FROM mails WHERE ""account_id"" = @account_id AND ""message_id"" <> ''
+UNION ALL
+SELECT ""message_id"" FROM purged_mails WHERE ""account_id"" = @account_id AND ""message_id"" <> '';";
 
 			var set = new HashSet<string>();
 
