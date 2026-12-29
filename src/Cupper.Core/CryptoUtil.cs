@@ -20,10 +20,12 @@ namespace Cupper.Core
 	///      → スタンドアロン版、またはkey.datをアップロードした移行後のWebサーバー向け
 	///   3. どちらもなければ key.dat を自動生成して2の場所に保存
 	///      → スタンドアロン初回起動時
+	///   鍵があるのに読めない場合は、生成も上書きもせず例外にする（元の鍵を失わないため）。
 	/// </summary>
 	public static class CryptoUtil
 	{
-		private const int KeyBytes   = 32; // AES-256
+		/// <summary>暗号鍵の長さ（バイト）。</summary>
+		public const int KeyBytes = 32; // AES-256
 		private const int NonceBytes = 12; // GCM 推奨 Nonce サイズ
 		private const int TagBytes   = 16; // GCM 認証タグ
 
@@ -44,15 +46,27 @@ namespace Cupper.Core
 		/// キーは static 単一のため、別パスでの再初期化はプロセス全体の鍵を差し替える
 		/// （以後、元の鍵で暗号化した値が復号できなくなる）。意図しない差し替えを検知できるよう警告を出す。
 		/// </summary>
+		/// <exception cref="CryptographicException">
+		/// 鍵はあるが使えない（復号できない・読めない・長さが不正）。鍵ファイルも、使用中の鍵も変更しない。
+		/// </exception>
 		public static void Init(string keyFilePath)
 		{
 			if (_key != null && !string.IsNullOrWhiteSpace(keyFilePath) && !PathsEqual(_keyFilePath, keyFilePath))
 				CpLog.Warn($"CryptoUtil: 初期化済みの鍵（{_keyFilePath}）を別の鍵（{keyFilePath}）で置き換えます。既存の暗号文が復号できなくなる可能性があります。");
 
+			var previousPath = _keyFilePath;
 			if (!string.IsNullOrWhiteSpace(keyFilePath))
 				_keyFilePath = keyFilePath;
 
-			_key = ResolveKey();
+			try
+			{
+				_key = ResolveKey();
+			}
+			catch
+			{
+				_keyFilePath = previousPath; // 使用中の鍵とパスの対応を保つ
+				throw;
+			}
 			CpLog.Info($"CryptoUtil: キーを読み込みました ({KeySource()})");
 		}
 
@@ -172,7 +186,8 @@ namespace Cupper.Core
 		///   1. 環境変数 CUPPERMAIL_ENCRYPTION_KEY（移行・本番向け）
 		///   2. key.dat.dpapi（DPAPI 保護・通常運用）
 		///   3. 旧 key.dat（平文）→ 自動で DPAPI へ移行
-		///   4. 新規生成（DPAPI 保護で保存）
+		///   4. 新規生成（DPAPI 保護で保存）。1〜3 のどれも存在しない場合だけ
+		/// 2・3 のファイルがあるのに使えない場合は例外にし、ファイルは変更しない。
 		/// 非 Windows では DPAPI 不可のため key.dat（平文）で従来どおり動作する。
 		/// </summary>
 		private static byte[] ResolveKey()
@@ -227,18 +242,27 @@ namespace Cupper.Core
 					}
 
 					if (key.Length == KeyBytes) return key;
-					CpLog.Warn($"key.dat.dpapi のキー長が不正です ({key.Length} bytes)。新規生成します。");
+					throw new CryptographicException($"鍵の長さが不正です ({key.Length} bytes)");
 				}
 				catch (Exception ex)
 				{
-					CpLog.Warn($"key.dat.dpapi の復号に失敗しました（別ユーザー/別PCの可能性）: {ex.Message}");
+					// 新しい鍵で上書きすると元の鍵を失い、保存済みのパスワードを二度と復号できなくなる。
+					throw UnusableKeyFile(KeyDpapiFilePath, ex.Message, ex);
 				}
 			}
 
 			// 3. 旧 key.dat（平文）。あれば使い、Windows では DPAPI 保護へ移行する。
 			if (File.Exists(KeyFilePath))
 			{
-				var stored = File.ReadAllBytes(KeyFilePath);
+				byte[] stored;
+				try
+				{
+					stored = File.ReadAllBytes(KeyFilePath);
+				}
+				catch (Exception ex)
+				{
+					throw UnusableKeyFile(KeyFilePath, ex.Message, ex);
+				}
 				if (stored.Length == KeyBytes)
 				{
 					if (OperatingSystem.IsWindows())
@@ -257,12 +281,24 @@ namespace Cupper.Core
 					}
 					return stored;
 				}
-				CpLog.Warn($"key.dat のキー長が不正です ({stored.Length} bytes)。新規生成します。");
+				throw UnusableKeyFile(KeyFilePath, $"鍵の長さが不正です ({stored.Length} bytes)");
 			}
+
+			// 環境変数の書き間違いを、鍵がない状態と取り違えない。
+			if (!string.IsNullOrEmpty(envValue))
+				throw new CryptographicException(
+					$"環境変数 {EnvVarName} の鍵が正しくありません（Base64 で表した {KeyBytes} バイトが必要です）。正しい値に直すか、設定を外してください。");
 
 			// 4. 新規生成
 			return CreateAndSaveKey();
 		}
+
+		/// <summary>鍵ファイルがあるのに使えないことを、復旧の手順とともに伝える例外を作る。</summary>
+		private static CryptographicException UnusableKeyFile(string path, string reason, Exception? inner = null)
+			=> new($"暗号鍵のファイルを使えません: {path}（{reason}）。保存済みのパスワードを守るため、鍵は変更していません。"
+				+ "ほかのプログラムが使用中の場合や、読み取りの権限がない場合は、解消してからやり直してください。"
+				+ "`cupper key export` で書き出した鍵がある場合は、このファイルを別の場所へ移してから `cupper key import <file>` を実行してください。"
+				+ "書き出した鍵がない場合は、このファイルを別の場所へ移すと次の起動で新しい鍵を作りますが、メールのパスワードは登録し直しになります。", inner);
 
 		private static byte[] CreateAndSaveKey()
 		{
@@ -282,15 +318,37 @@ namespace Cupper.Core
 
 			if (OperatingSystem.IsWindows())
 			{
-				ClearFileAttributes(KeyDpapiFilePath); // ReadOnly 属性が付いたままだと上書き（再生成・エントロピー移行）できない
-				File.WriteAllBytes(KeyDpapiFilePath, DpapiProtect(key));
-				SetKeyFilePermissions(KeyDpapiFilePath);
+				ReplaceKeyFile(KeyDpapiFilePath, DpapiProtect(key));
 			}
 			else
 			{
-				ClearFileAttributes(KeyFilePath);
-				File.WriteAllBytes(KeyFilePath, key);
-				SetKeyFilePermissions(KeyFilePath);
+				ReplaceKeyFile(KeyFilePath, key);
+			}
+		}
+
+		/// <summary>
+		/// 鍵ファイルを書き込む。別名で書き終えてから置き換え、途中で失敗しても、
+		/// 元の鍵を失ったり、読めない鍵ファイル（次の起動が止まる）を残したりしない。
+		/// </summary>
+		private static void ReplaceKeyFile(string path, byte[] content)
+		{
+			var temp = $"{path}.{Guid.NewGuid():N}.tmp";
+			try
+			{
+				using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write))
+				{
+					stream.Write(content);
+					stream.Flush(flushToDisk: true);
+				}
+				SetKeyFilePermissions(temp);
+				ClearFileAttributes(path); // ReadOnly 属性が付いたままだと置き換えられない
+				File.Move(temp, path, overwrite: true);
+			}
+			catch
+			{
+				ClearFileAttributes(temp);
+				File.Delete(temp);
+				throw;
 			}
 		}
 

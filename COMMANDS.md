@@ -250,8 +250,8 @@ AI が自己検証する際の正コマンドと、`cupper` CLI / 運用コマ�
 | `cupper db vacuum` | DB を最適化して実ディスクを回収（本文圧縮後の縮小。要バックエンド起動） |
 | `cupper db stats` | DB サイズ/空きページ/本文圧縮済み件数（回収要否の判断用。要バックエンド起動） |
 | `cupper key status` | キーストア状態（DPAPI 保護状況） |
-| `cupper key export --out <file>` | 平文鍵の書き出し（別PC移行用＝`ExportPlainKey`） |
-| `cupper key import <file>` | 鍵の取り込み。DPAPI で保護された鍵（`key.dat.dpapi`）が既にある場合は中止する（先に退避が必要） |
+| `cupper key export --out <file>` | 平文鍵の書き出し（別PC移行用＝`ExportPlainKey`）。鍵を読めない場合は中止し、鍵ファイルは変更しない |
+| `cupper key import <file>` | 鍵の取り込み。鍵（`key.dat.dpapi` または `key.dat`）が既にある場合は中止する（先に退避が必要）。32バイト以外のファイルも拒否する |
 | `cupper config get [<key>]` | CupperStorm の設定を表示する（**バックエンド不要**）。応答 `{ key, value, isDefault }`、項目を省くと全項目の配列 |
 | `cupper config set <key> <value\|--default>` | 設定を変更する（**バックエンド不要**）。CupperStorm の再起動後に有効。`--default` で既定値に戻す |
 | `cupper config path` | 設定/DB/ログの実パス表示（**バックエンド不要**）。応答 `{ root, config, configExists, mailDb, logs }` |

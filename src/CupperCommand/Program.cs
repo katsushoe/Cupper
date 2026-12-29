@@ -486,7 +486,7 @@ namespace CupperCommand
 		/// バックエンドを介さずローカルで鍵ストア（<c>$ROOT\Storm\dat\key.dat[.dpapi]</c>）を直接操作する。
 		/// 鍵パスは CupperStorm/CupperAgent と共有（$ROOT\Storm\dat・storm_proc.dat と同じフォルダ）。
 		/// </summary>
-		private static int KeyCommand(string[] args)
+		internal static int KeyCommand(string[] args)
 		{
 			// CupperStorm/CupperAgent と共有の鍵ストア（$ROOT\Storm\dat\key.dat[.dpapi]）。
 			// Init には常に "key.dat"（.dpapi なし）を渡すこと。.dpapi 付きのパスを渡すと
@@ -562,13 +562,26 @@ namespace CupperCommand
 						Console.Error.WriteLine("取り込む鍵を有効にするには、この既存鍵を退避（リネーム/削除）してから再実行してください（DPAPI 鍵が平文より優先されます）。");
 						return 1;
 					}
+					// 平文の鍵も、まだ DPAPI 保護へ移行していない使用中の鍵でありうるため、置き換えない。
+					if (File.Exists(keyDatPath))
+					{
+						Console.Error.WriteLine($"既存の鍵があります: {keyDatPath}");
+						Console.Error.WriteLine("鍵を取り込むには、この既存鍵を別の場所へ移してから再実行してください。");
+						return 1;
+					}
 					if (!string.IsNullOrEmpty(envKey))
 						Console.Error.WriteLine("注意: 環境変数 CUPPERMAIL_ENCRYPTION_KEY が設定されています。これが最優先されるため、取り込んだ鍵は使われません。");
 					try
 					{
+						var length = new FileInfo(srcPath).Length;
+						if (length != Cupper.Core.CryptoUtil.KeyBytes)
+						{
+							Console.Error.WriteLine($"鍵のファイルではありません: {srcPath}（{length} バイト。鍵は {Cupper.Core.CryptoUtil.KeyBytes} バイト）");
+							return 1;
+						}
 						var stormDir = Path.GetDirectoryName(keyDatPath)!;
 						Directory.CreateDirectory(stormDir);
-						File.Copy(srcPath, keyDatPath, overwrite: true);
+						File.Copy(srcPath, keyDatPath, overwrite: false);
 						Console.WriteLine($"鍵を取り込みました: {keyDatPath}");
 						Console.WriteLine("この PC で CupperStorm を一度起動すると、DPAPI 保護（key.dat.dpapi）へ自動移行されます。");
 						return 0;

@@ -112,6 +112,9 @@ CupperStorm が起動時に確保したポートとトークンを書き込み�
 暗号鍵ファイル（32バイトの鍵）。`Cupper.Core.CryptoUtil`（AES-256-GCM）が使用し、保存済みのパスワードと `storm_proc.dat` の暗号化に使う。Windows では DPAPI(LocalMachine) で保護した `key.dat.dpapi`、それ以外では平文の `key.dat` に保存する。詳細は [SECURITY.md](SECURITY.md)。
 
 - 読み込みの優先順: 環境変数 `CUPPERMAIL_ENCRYPTION_KEY` → `key.dat.dpapi`（Windows のみ）→ `key.dat`（Windows では `key.dat.dpapi` へ移行して削除）→ 新規生成。
+- 新規生成するのは、鍵がどこにもない場合だけ。鍵ファイルがあるのに読めない場合（破損、別の PC の鍵、権限不足など）は、上書きせずにエラーで止まる。CupperStorm も起動せず、理由をログに書く（`cupper log tail` で確認できる）。
+  - `cupper key export` で書き出した鍵がある場合: 読めない鍵ファイルを別の場所へ移し、`cupper key import <file>` を実行する。
+  - 書き出した鍵がない場合: 読めない鍵ファイルを別の場所へ移して起動すると、新しい鍵ができる。メールのパスワードは登録し直す。
 - ⚠️ 鍵を失うか、別の鍵に変わると、保存済みのパスワードを復号できない。別の PC へ移す場合は `cupper key export` / `import` を使う。
 - どの鍵が使われるかは `cupper key status` で確認できる。
 
