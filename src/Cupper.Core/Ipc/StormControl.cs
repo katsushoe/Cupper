@@ -103,8 +103,8 @@ public static class StormControl
             // ほかの Storm が起動中なら待ち続ける。待ち受けの切り替わりと区別するため2回続けて確認する。
             stoppedCount = child?.HasExited != false && state == StormState.Stopped ? stoppedCount + 1 : 0;
             if (stoppedCount >= 2)
-                throw new IOException(child == null ? "CupperStorm が起動の途中で終了しました。"
-                    : $"CupperStorm が終了しました（終了コード {child.ExitCode}）。");
+                throw new IOException(child == null ? "CupperStorm が起動の途中で終了しました。理由は `cupper log tail` で確認できます。"
+                    : $"CupperStorm が終了しました（終了コード {child.ExitCode}）。理由は `cupper log tail` で確認できます。");
         }
         throw new TimeoutException("CupperStorm の起動を確認できませんでした。");
     }

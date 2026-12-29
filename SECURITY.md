@@ -22,7 +22,7 @@
 - 鍵 at-rest：Windows は **DPAPI（LocalMachine）＋アプリ固有エントロピー**でラップした `key.dat.dpapi`（**別PCで復号不可**／同一PCはサービス・ユーザー双方で復号可）。非 Windows は平文 `key.dat`。
   - エントロピー付与により、同一PC上の他プロセスが素の `ProtectedData.Unprotect(…, null, LocalMachine)` を呼ぶだけでは鍵を復元できない（エントロピーはバイナリ埋め込みのため難読化の底上げ。根本対策は鍵ラップ設計＝将来項目）。
   - 併せて `key.dat.dpapi` に **SYSTEM / Administrators / 作成ユーザー限定の DACL** をベストエフォートで付与（別の非管理者ユーザーで Agent を実行する構成では読み取り許可の追加が必要）。
-- 鍵解決順：環境変数 `CUPPERMAIL_ENCRYPTION_KEY` → `key.dat.dpapi`（旧エントロピー無し形式は読み込み時に自動移行・鍵バイト不変） → 旧 `key.dat`（起動時に自動で DPAPI 移行・鍵バイト不変） → 新規生成。
+- 鍵解決順：環境変数 `CUPPERMAIL_ENCRYPTION_KEY` → `key.dat.dpapi`（旧エントロピー無し形式は読み込み時に自動移行・鍵バイト不変） → 旧 `key.dat`（起動時に自動で DPAPI 移行・鍵バイト不変） → 新規生成（鍵がどこにもない場合だけ。読めない鍵は上書きせずエラーにする）。
 - 移行：`CryptoUtil.ExportPlainKey(path)` で平文鍵を書き出し db と移送、**移行後は平文鍵を削除**。
 - `--dathash` は非機密ハッシュのみ（秘密は引数で渡さない）。
 
