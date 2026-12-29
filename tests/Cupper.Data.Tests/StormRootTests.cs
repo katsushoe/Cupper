@@ -66,6 +66,36 @@ namespace Cupper.Data.Tests
 			finally { Directory.Delete(folder, recursive: true); }
 		}
 
+		[Theory]
+		[InlineData(false)]
+		[InlineData(true)]
+		public async Task StatusAndKill_WhileStormIsStarting_DoNotReportStopped(bool kill)
+		{
+			if (!OperatingSystem.IsWindows()) return;
+			// STATUS-01: プロセスは起動しているが、まだコマンドを受け付けていない状態。
+			var folder = Directory.CreateDirectory(Path.Combine(_root, "bin", "storm")).FullName;
+			var exe = Path.Combine(folder, "CupperStorm.exe");
+			File.Copy(Path.Combine(Environment.SystemDirectory, "ping.exe"), exe);
+			using var process = Process.Start(new ProcessStartInfo(exe, "-n 300 127.0.0.1") { CreateNoWindow = true, UseShellExecute = false })!;
+			try
+			{
+				CupperPipe.StormRoot = _root;
+				var output = new StringWriter();
+				var code = kill
+					? await CupperCommand.Program.KillCommandAsync(output)
+					: await CupperCommand.Program.StatusCommandAsync(output);
+
+				output.ToString().Should().Contain("\"Unresponsive\"").And.NotContain("Stopped");
+				code.Should().Be(kill ? 6 : 0);
+				process.HasExited.Should().BeFalse();
+			}
+			finally
+			{
+				process.Kill();
+				await process.WaitForExitAsync();
+			}
+		}
+
 		[Fact]
 		public async Task State_IgnoresStormOfAnotherRoot()
 		{
