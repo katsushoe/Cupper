@@ -49,7 +49,7 @@ AI が自己検証する際の正コマンドと、`cupper` CLI / 運用コマ�
 - ⚠️ 3.1.7.1 以前の CLI では、多くのデータコマンドがこれらを無視する。`send newmail --dryrun` のように `--dry-run` を打ち間違えると**実際に送信される**。
 - **対象解決**：環境変数 `CUPPER_HOME`、なければ見つけた CupperStorm の配置先を対象にする（`CONFIG.md`）。コマンドのオプションでは指定できない。
 - **実行モデル**：データコマンドは**常駐サービス `CupperStorm` に転送**して実行する（CupperStorm が DB を単一所有＝単一ライタで競合なし）。**CupperStorm が未起動ならエラー**（`cupper start` で起動）。stdin やローカルファイルパスは CLI 側で読み込み・絶対パス化してから転送する。
-- **終了コード**：`0` 成功、`1` 失敗（引数の誤りを含む）、`3` CupperStorm に接続できない、`4` 通信エラー、`6` `kill` の失敗、`7` メールDB が使用中（`db migrate` / `db restore`）。`status` と `kill` は、停止中でも `0` を返す。
+- **終了コード**：`0` 成功、`1` 失敗（引数の誤りを含む）、`3` CupperStorm に接続できない、`4` 通信エラー、`6` `kill` の失敗、`7` メールDB が使用中（`db migrate` / `db restore`）。`status` と `kill` は、停止中でも `0` を返す。起動処理中などで応答できないとき、`status` は `Unresponsive` を表示して `0`、`kill` は停止できず `6` を返す。
 - AI/RAG・要約・意味検索などの拡張機能は本 CLI の対象外（別レイヤ＝API スキルとして提供）。
 
 ## プロセス制御
@@ -58,7 +58,7 @@ AI が自己検証する際の正コマンドと、`cupper` CLI / 運用コマ�
 | `cupper start` | バックエンドサーバを起動 |
 | `cupper stop` | グレースフル停止 |
 | `cupper kill` | 強制停止 |
-| `cupper status` | 稼働状態＋ping 往復ms（停止時 Stopped） |
+| `cupper status` | 稼働状態＋ping 往復ms。停止中は `Stopped`、起動処理中や高負荷で応答できないときは `Unresponsive`（3.1.7.4 以前は `Stopped`） |
 | `cupper ping` | 疎通確認 |
 | `cupper version` / `-v` / `--version` | バージョン表示 |
 | `cupper help` / `-h` / `--help` | ヘルプ |

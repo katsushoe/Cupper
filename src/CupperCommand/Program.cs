@@ -156,9 +156,9 @@ namespace CupperCommand
 
 		/// <summary>
 		/// 稼働状況を表示する。ping の往復時間（ミリ秒）を計測して付与する。
-		/// 停止中（接続不可）は status=Stopped を表示し、ping 項目は付けない。
+		/// 接続できない場合は status=Stopped、起動処理中や高負荷で応答できない場合は status=Unresponsive を表示し、ping 項目は付けない。
 		/// </summary>
-		private static async Task<int> StatusCommandAsync()
+		internal static async Task<int> StatusCommandAsync(TextWriter? output = null)
 		{
 			long pingMs;
 			var sw = Stopwatch.StartNew();
@@ -172,7 +172,7 @@ namespace CupperCommand
 
 				if (!ping.Ok)
 				{
-					PrintStopped();
+					await PrintNotConnectedAsync(output);
 					return 0;
 				}
 
@@ -180,8 +180,8 @@ namespace CupperCommand
 			}
 			catch (TimeoutException)
 			{
-				// 接続不可 ＝ 停止中
-				PrintStopped();
+				// 接続不可。停止中とは限らないため、プロセスも確認する。
+				await PrintNotConnectedAsync(output);
 				return 0;
 			}
 			catch (Exception ex)
@@ -199,15 +199,15 @@ namespace CupperCommand
 			// サーバの status 応答に ping（実測ミリ秒）を付与して出力
 			var node = JsonSerializer.SerializeToNode(statusRes.Data)?.AsObject() ?? new JsonObject();
 			node["ping"] = $"{pingMs} ms";
-			Console.WriteLine(node.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+			(output ?? Console.Out).WriteLine(node.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
 			return 0;
 		}
 
 		/// <summary>
 		/// CupperStorm を強制停止する（docker kill 相当）。status で pid を取得し Process.Kill する。
-		/// 停止中なら何もしない。
+		/// 停止中なら何もしない。起動処理中などで応答できない場合は停止できないため、失敗（6）を返す。
 		/// </summary>
-		private static async Task<int> KillCommandAsync()
+		internal static async Task<int> KillCommandAsync(TextWriter? output = null)
 		{
 			PipeResponse statusRes;
 			try
@@ -216,8 +216,9 @@ namespace CupperCommand
 			}
 			catch (TimeoutException)
 			{
-				PrintStopped();
-				return 0;
+				if (await PrintNotConnectedAsync(output) == StormState.Stopped) return 0;
+				Console.Error.WriteLine("CupperStorm が応答しないため、強制停止できません。しばらく待ってから実行してください。");
+				return 6;
 			}
 			catch (Exception ex)
 			{
@@ -260,11 +261,16 @@ namespace CupperCommand
 			return 0;
 		}
 
-		/// <summary>停止中の表示（ping 項目なし）。</summary>
-		private static void PrintStopped()
+		/// <summary>
+		/// 接続できないときの表示（ping 項目なし）。トレイと同じ判定を使い、
+		/// プロセスか待ち受けがあれば Unresponsive、どちらも無ければ Stopped とする。
+		/// </summary>
+		private static async Task<StormState> PrintNotConnectedAsync(TextWriter? output)
 		{
-			var node = new JsonObject { ["app"] = "CupperStorm", ["status"] = "Stopped" };
-			Console.WriteLine(node.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+			var state = await StormControl.StateAsync() == StormState.Stopped ? StormState.Stopped : StormState.Unresponsive;
+			var node = new JsonObject { ["app"] = "CupperStorm", ["status"] = state.ToString() };
+			(output ?? Console.Out).WriteLine(node.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+			return state;
 		}
 
 		private static async Task<int> StartBackendAsync()
