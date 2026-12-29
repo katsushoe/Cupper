@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Cupper.Core;
 using Cupper.Mail.Constants;
 using Cupper.Mail.Models;
 using Cupper.Mail.Services.Imap;
@@ -140,6 +141,39 @@ namespace Cupper.Data.Tests
 			(await p.PrefetchBodiesAsync(Targets("U", 8), (id, m) => { got.Add($"U{id}={m.Subject}"); return Task.CompletedTask; }, default)).Should().Be(8);
 
 			got.Should().Equal(Expect("U", 8));
+		}
+
+		/// <summary>サーバーに無いメールは飛ばし、1 通につき 1 回だけ警告する（再接続しても重ねない）。</summary>
+		[Fact]
+		public async Task Pop3Prefetch_MailMissingOnServer_WarnsOncePerMailAndFetchesRest()
+		{
+			using var server = new FakePop3Server(6) { Cut = CutAt("RETR", 3) };
+			server.Mails.Remove(1);
+			server.Mails.Remove(4);
+			await using var p = Pop3(server);
+			var got = new List<string>();
+			var warnings = new List<string>();
+			Action<CpLog.Level, ConsoleColor, ConsoleColor, string, object?, string, int> capture = (level, _, _, message, _, _, _) =>
+			{
+				lock (warnings) if (message.Contains("サーバーに見つかりません", StringComparison.Ordinal)) warnings.Add($"{level}:{message}");
+			};
+
+			CpLog.AddLogger(capture, "IWDE");
+			try
+			{
+				(await p.PrefetchBodiesAsync(Targets("U", 6), (id, m) => { got.Add($"U{id}={m.Subject}"); return Task.CompletedTask; }, default)).Should().Be(4);
+				CpLog.Flush();
+			}
+			finally { CpLog.RemoveLogger(capture); }
+
+			got.Should().Equal(Expect("U", 2, 3, 5, 6));
+			server.Connections.Should().Be(2); // 切断と再接続が実際に起きたこと
+			lock (warnings)
+			{
+				warnings.Should().HaveCount(2).And.OnlyContain(w => w.Contains("[POP3]本文先読み") && w.Contains("acct=1"));
+				warnings[0].Should().StartWith($"{CpLog.Level.Warn}:").And.Contain("uid=U1)");
+				warnings[1].Should().Contain("uid=U4)");
+			}
 		}
 
 		[Fact]
