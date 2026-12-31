@@ -277,8 +277,15 @@ namespace Cupper.Mail.Services.Commands.Pop3
 					if (_owner.ConnectionGeneration != generation) return true;
 
 					var key = t.Id.ToString(System.Globalization.CultureInfo.InvariantCulture);
-					if (string.IsNullOrEmpty(t.Uid) || progress.IsFinished(key) || !uidToIndex.TryGetValue(t.Uid, out var index))
+					if (string.IsNullOrEmpty(t.Uid) || progress.IsFinished(key))
 						continue;
+
+					if (!uidToIndex.TryGetValue(t.Uid, out var index))
+					{
+						CpLog.Warn($"[POP3]本文先読み: メールがサーバーに見つかりません(acct={_owner.AccountId}, uid={t.Uid})。");
+						progress.Skip(key);
+						continue;
+					}
 
 					progress.Current = key;
 					try
