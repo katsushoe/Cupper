@@ -311,10 +311,10 @@ namespace CupperCommand
 			await client.ConnectAsync(connectTimeoutMs);
 
 
-			using var writer = new StreamWriter(client, leaveOpen: true) { AutoFlush = true };
 			using var reader = new StreamReader(client, leaveOpen: true);
 
-			await writer.WriteLineAsync(JsonSerializer.Serialize(request));
+			// StreamWriter は使わない。相手が切断した後に閉じると例外になり、下の切断の説明が失われる。
+			await client.WriteAsync(System.Text.Encoding.UTF8.GetBytes(JsonSerializer.Serialize(request) + "\n"));
 
 			// 応答を返さないサーバ（ハング・応答前クラッシュ）で CLI が永久に固まらないようにする。
 			string? line;

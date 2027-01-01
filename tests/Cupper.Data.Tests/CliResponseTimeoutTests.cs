@@ -34,15 +34,19 @@ public class CliResponseTimeoutTests
 	[Fact]
 	public async Task SendAsync_WhenServerExitsBeforeResponse_FailsWithoutWaiting()
 	{
-		var pipeName = $"cupper.test.{Guid.NewGuid():N}";
-		var server = ServeAsync(pipeName, response: null);
+		// 切断に気付く時点は毎回変わり、以前はまれに説明の代わりに例外となったため、繰り返して確かめる。
+		for (var i = 0; i < 200; i++)
+		{
+			var pipeName = $"cupper.test.{Guid.NewGuid():N}";
+			var server = ServeAsync(pipeName, response: null);
 
-		var response = await Program.SendAsync(new PipeRequest { Cmd = "db.backup" }, 10_000, pipeName)
-			.WaitAsync(TimeSpan.FromSeconds(30));
+			var response = await Program.SendAsync(new PipeRequest { Cmd = "db.backup" }, 10_000, pipeName)
+				.WaitAsync(TimeSpan.FromSeconds(30));
 
-		await server;
-		response.Ok.Should().BeFalse();
-		response.Error.Should().Contain("接続が切れました");
+			await server;
+			response.Ok.Should().BeFalse();
+			response.Error.Should().Contain("接続が切れました");
+		}
 	}
 
 	[Fact]
