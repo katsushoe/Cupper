@@ -1,0 +1,15 @@
+<Project>
+
+  <!-- この PC だけの設定（Git 管理外）。無ければ何も変わらない。 -->
+  <Import Project="$(MSBuildThisFileDirectory)Directory.Build.local.props"
+          Condition="Exists('$(MSBuildThisFileDirectory)Directory.Build.local.props')" />
+
+  <!-- CupperIntermediateRoot を指定すると、中間ファイル（obj）を高速なドライブなどの別の場所へ置く。
+       同じ PC に複数の作業コピーがあっても混ざらないよう、作業コピーごとに分ける。 -->
+  <PropertyGroup Condition="'$(CupperIntermediateRoot)' != ''">
+    <BaseIntermediateOutputPath>$(CupperIntermediateRoot)\$([MSBuild]::StableStringHash('$(MSBuildThisFileDirectory)').ToString('x8'))\$(MSBuildProjectName)\</BaseIntermediateOutputPath>
+    <!-- 以前のビルドが残した obj 内の自動生成コードを、ソースとして拾わない。 -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);obj/**</DefaultItemExcludes>
+  </PropertyGroup>
+
+</Project>
