@@ -1,5 +1,7 @@
 <Project>
 
+  <Import Project="$(MSBuildThisFileDirectory)..\Directory.Build.props" />
+
   <!-- スイート共通のメタ情報のみ。バージョンは製品ごとに各 csproj で定義する
        （Cupper 全体で揃える必要はなく、製品ごとに異なってよい）。 -->
   <PropertyGroup>

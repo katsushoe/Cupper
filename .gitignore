@@ -2,6 +2,7 @@
 bin/
 obj/
 *.user
+Directory.Build.local.props
 Logs/
 # ランタイム生成物（CupperService 管理領域）
 cupper_mail.db

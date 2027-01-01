@@ -331,6 +331,7 @@ dotnet publish src\CupperCommand\CupperCommand.csproj -c Release -o "$Root\bin"
 dotnet publish src\CupperTray\CupperTray.csproj -c Release -o "$Root\bin\tray"
 ```
 - **コミット≠デプロイ**。稼働反映には再発行が必要。
+- 中間ファイル（`obj`）を高速なドライブへ移すには、リポジトリルートに `Directory.Build.local.props`（Git 管理外）を作り、`<CupperIntermediateRoot>` に置き場所の絶対パスを指定する。ファイルが無ければ通常の `obj` を使う。RAM ディスクなら、消えた後の最初のビルドで復元からやり直すため `--no-restore` は付けない。
 
 ## MSI パッケージ（Windows トレイ版）
 ```powershell
