@@ -290,7 +290,16 @@ namespace CupperCommand
 		/// <summary>応答待ちの上限。receive / send など実処理を伴うコマンドがあるため長め（ハング防止の底）。</summary>
 		private const int ResponseTimeoutMs = 300_000;
 
-		private static async Task<PipeResponse> SendAsync(PipeRequest request, int connectTimeoutMs, string? pipeName = null)
+		/// <summary>
+		/// 応答待ちの上限。DB 全体を書き直すコマンドは、DB の大きさとディスクの速さで何分もかかるため上限を設けない
+		/// （途中で打ち切ると、CupperStorm では成功しているのに失敗と表示してしまう）。
+		/// この間に CupperStorm が終了した場合は、接続が切れるので待ち続けない。
+		/// </summary>
+		internal static TimeSpan ResponseTimeout(string command) => command is "db.backup" or "db.vacuum"
+			? Timeout.InfiniteTimeSpan
+			: TimeSpan.FromMilliseconds(ResponseTimeoutMs);
+
+		internal static async Task<PipeResponse> SendAsync(PipeRequest request, int connectTimeoutMs, string? pipeName = null)
 		{
 			// 既定は CupperStorm のコマンドパイプ。配置先と CUPPER_PIPE_SUFFIX（隔離実行用）を反映するため実行時に解決する。
 			pipeName ??= CupperPipe.StormCommandPipeName;
@@ -309,7 +318,7 @@ namespace CupperCommand
 
 			// 応答を返さないサーバ（ハング・応答前クラッシュ）で CLI が永久に固まらないようにする。
 			string? line;
-			using (var cts = new CancellationTokenSource(ResponseTimeoutMs))
+			using (var cts = new CancellationTokenSource(ResponseTimeout(request.Cmd)))
 			{
 				try
 				{
@@ -320,6 +329,8 @@ namespace CupperCommand
 					return PipeResponse.Failure("サーバからの応答がタイムアウトしました。");
 				}
 			}
+			if (line == null)
+				return PipeResponse.Failure("応答の前に CupperStorm との接続が切れました。処理の途中で終了した可能性があります（理由は `cupper log tail` で確認できます）。");
 			if (string.IsNullOrWhiteSpace(line))
 				return PipeResponse.Failure("サーバから空の応答が返りました。");
 
