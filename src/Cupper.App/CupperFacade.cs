@@ -864,7 +864,7 @@ namespace Cupper.App
 			var domainList = new List<string>(domains);
 			var urlList = urls != null ? new List<string>(urls) : new List<string>();
 
-			// reputation.db（domains/urls）をまとめて評価
+			// スキャナでまとめて評価（Pro が照合するのは urls だけ）
 			var policies = await _domainReputation.EvaluateAsync(domainList, urlList, cancellationToken);
 
 			using var conn = MailDbConnection.OpenConnection();
@@ -879,11 +879,11 @@ namespace Cupper.App
 			return result;
 		}
 
-		/// <summary>評判スキャンが利用可能か（Pro スキャナ登録済みかつ評判DB参照可）。</summary>
+		/// <summary>評判スキャンが利用可能か（Pro スキャナ登録済みで、リンク先の確認が有効）。</summary>
 		public bool IsReputationAvailable => _domainReputation.IsAvailable;
 
 		/// <summary>
-		/// 評判DBを配布元から更新する（`cupper reputation update` の実体）。
+		/// 評判データの更新をスキャナへ依頼する（`cupper reputation update` の実体）。
 		/// OSS 単体（スキャナ未登録）では Unavailable を返す。
 		/// </summary>
 		public Task<ReputationUpdateResult> UpdateReputationAsync(CancellationToken cancellationToken = default)

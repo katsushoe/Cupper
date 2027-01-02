@@ -255,8 +255,8 @@ AI が自己検証する際の正コマンドと、`cupper` CLI / 運用コマ�
 | `cupper config get [<key>]` | CupperStorm の設定を表示する（**バックエンド不要**）。応答 `{ key, value, isDefault }`、項目を省くと全項目の配列 |
 | `cupper config set <key> <value\|--default>` | 設定を変更する（**バックエンド不要**）。CupperStorm の再起動後に有効。`--default` で既定値に戻す |
 | `cupper config path` | 設定/DB/ログの実パス表示（**バックエンド不要**）。応答 `{ root, config, configExists, mailDb, logs }` |
-| `cupper reputation update` | 評判DB（`reputation.db`）の更新DL（Pro スキャナ経由。OSS 単体は案内応答） |
-| `cupper reputation check <domain\|url>` | ドメイン/URL の評判照会（OSS 単体は Unknown） |
+| `cupper reputation update` | 互換用。評判DB は廃止され、更新するものはない。Pro・OSS 単体とも案内を表示し、終了コード1で終わる |
+| `cupper reputation check <domain\|url>` | リンク先の評判照会。Pro スキャナが、URL（`http://`・`https://`）をハッシュ値にして公式サーバーで照合する（CupperAgent でリンク先の確認を有効にしている場合だけ）。ドメインだけの指定・確認が無効・OSS 単体では `Unknown`（安全という意味ではない） |
 | `cupper log tail [--type pop3\|imap\|smtp] [--lines <n>] [--follow]` | CupperStorm のログの末尾を表示する（**バックエンド不要**）。既定は50行、上限は10000行。`--follow` は Ctrl+C まで続きを表示する |
 
 `config` の項目（設定ファイルは `$ROOT\Storm\config\cupperstorm.json`。ファイル内のほかの項目は変更しない）:

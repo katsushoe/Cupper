@@ -751,8 +751,8 @@ namespace CupperCommand
 			Console.WriteLine("              CupperStorm のログの末尾を表示（既定50行）。--follow は Ctrl+C まで続きを表示");
 			Console.WriteLine();
 			Console.WriteLine("評判スキャン（Pro スキャナ必須。OSS 単体は案内/Unknown 応答）:");
-			Console.WriteLine("  reputation update             評判DB（reputation.db）を配布元から更新");
-			Console.WriteLine("  reputation check <domain|url> ドメイン/URL の評判を照会");
+			Console.WriteLine("  reputation update             互換用（評判DB は廃止。更新は不要）");
+			Console.WriteLine("  reputation check <domain|url> リンク先の評判を照会（照合するのは URL だけ）");
 			Console.WriteLine();
 			Console.WriteLine("暗号鍵（PC 間移行。ローカル完結・バックエンド不要）:");
 			Console.WriteLine("  key status                    鍵ソース（環境変数/DPAPI/平文）を表示");

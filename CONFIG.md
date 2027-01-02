@@ -25,8 +25,6 @@ $ROOT\
     ├── config\
     │   └── cupperstorm.json   # CupperStorm の設定
     ├── logs\                  # CupperStorm のログ（既定の出力先）
-    ├── DB\
-    │   └── reputation.db      # ドメイン評判DB（Pro 管理・本書対象外）
     └── dat\
         ├── storm_proc.dat     # 起動ポート/トークンの受け渡し（暗号化・自動）
         └── key.dat.dpapi      # 暗号鍵（自動・共有。Windows 以外は key.dat）
@@ -39,7 +37,6 @@ $ROOT\
 | :-- | :-- | :-- | :-- |
 | `cupperstorm.json` | `$ROOT\Storm\config\` | CupperStorm の設定 | `cupper config set`、または手動 |
 | `cupper_mail.db` | `$ROOT\DB\` | メール本体DB（バックエンドが単独所有・自動生成） | 自動 |
-| `reputation.db` | `$ROOT\Storm\DB\` | ドメイン評判DB（Pro＝CupperStorm が配布・更新・参照。OSS 単体では未使用） | 自動（Pro） |
 | `storm_proc.dat` | `$ROOT\Storm\dat\` | バックエンドの起動ポート/トークンの受け渡し（暗号化・自動生成） | 自動 |
 | `key.dat.dpapi` | `$ROOT\Storm\dat\` | 暗号鍵（Windows。DPAPI で保護・自動生成・共有） | 自動 |
 | `key.dat` | `$ROOT\Storm\dat\` | 平文の暗号鍵（Windows 以外の保存形式。Windows では `cupper key import` の直後と旧版だけで、次の起動時に `key.dat.dpapi` へ移行して削除） | 自動 |
