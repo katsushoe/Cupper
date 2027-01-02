@@ -14,10 +14,10 @@ namespace Cupper.Mail.Models
 		/// <summary>ユーザーが許可済みか（allowed_domains に登録あり）。</summary>
 		public bool Allowed { get; set; }
 
-		/// <summary>評判（reputation.db 由来）。</summary>
+		/// <summary>評判（評判スキャナの判定）。</summary>
 		public EnumDomainReputation Reputation { get; set; } = EnumDomainReputation.Unknown;
 
-		/// <summary>評判スコア（reputation.db 由来。未登録時は 0）。</summary>
+		/// <summary>評判スコア（スキャナがスコアを持たない場合は 0）。</summary>
 		public int Score { get; set; }
 	}
 }

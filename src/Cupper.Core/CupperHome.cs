@@ -30,7 +30,7 @@ namespace Cupper.Core
 		public const string Storm = "Storm";
 		public const string Agent = "Agent";
 
-		/// <summary>メールDB / 評判DB の配置先サブフォルダ（<c>$ROOT\DB</c>）。CupperStorm が単独所有。</summary>
+		/// <summary>メールDB の配置先サブフォルダ（<c>$ROOT\DB</c>）。CupperStorm が単独所有。</summary>
 		public const string Db = "DB";
 
 		private static string? _root;          // SetRootFromExecutable による既定（CUPPER_HOME で上書き可）

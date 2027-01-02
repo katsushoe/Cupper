@@ -340,7 +340,7 @@ namespace Cupper.App
 		//   Cmd="reputation.check"  _1=<domain|url> → 応答 Data={ available, domain, reputation, score, allowed }
 		//   OSS 単体（スキャナ未登録）では update は案内メッセージの Failure、check は Unknown を返す。
 
-		/// <summary>評判DBを配布元から更新する（Pro スキャナ経由。OSS 単体は案内応答）。</summary>
+		/// <summary>評判データの更新をスキャナへ依頼する（更新するものが無い Pro スキャナと OSS 単体は案内応答）。</summary>
 		private static async Task<PipeResponse> ReputationUpdateAsync()
 		{
 			var result = await App.UpdateReputationAsync();

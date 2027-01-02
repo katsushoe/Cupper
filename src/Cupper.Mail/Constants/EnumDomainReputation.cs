@@ -1,11 +1,11 @@
 namespace Cupper.Mail.Constants
 {
 	/// <summary>
-	/// ドメインの評判（reputation.db に基づく）。
+	/// ドメインの評判（評判スキャナの判定）。
 	/// </summary>
 	public enum EnumDomainReputation
 	{
-		/// <summary>不明（domains.db に登録なし、またはDB未取得）。</summary>
+		/// <summary>不明（報告なし、または未確認。安全という意味ではない）。</summary>
 		Unknown = 0,
 
 		/// <summary>安全。</summary>

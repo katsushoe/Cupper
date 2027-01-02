@@ -6,7 +6,6 @@ namespace Cupper.Data
     /// <summary>
     /// メールDB（cupper_mail.db）の配置先解決と接続提供。
     /// 配置は <c>$ROOT\DB</c>（バックエンドが単独所有）。バックエンド・CLI・各フロントで共通。
-    /// ドメイン評判DB（reputation.db）は Pro（CupperStorm）管理（$ROOT\Storm\DB）で、本クラスの対象外。
     /// </summary>
     public class MailDbConnection
     {
